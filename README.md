@@ -40,10 +40,13 @@ docker compose up -d --build
 The image is nginx serving the static files with gzip, a Content-Security-Policy, security
 headers, and a `/healthz` endpoint used by `HEALTHCHECK`.
 
-**Your data is not stored in the container.** Habits, history, to-dos, and theme preferences
-live in the browser's `localStorage`, which is scoped to the scheme + host + port. Keep opening
-the dashboard from the same address (for example `http://localhost:67`) and back up browser
-data if it matters. Moving to a new port or hostname starts with an empty dashboard.
+**There is no Docker volume — the container is stateless.** Habits, history, to-dos, and theme
+preferences live in the browser's `localStorage`, which is scoped to the scheme + host + port.
+Stopping, restarting, recreating, or rebuilding the container does **not** erase them, because
+the data never lived in the container. It is lost only if you clear that site's browser data,
+use a private window or a different browser/device, or open a different address/port. Keep
+using the same URL (for example `http://localhost:67`) and back up browser data if it matters.
+Sharing data across devices would require adding a backend and a real persisted volume.
 
 ## Habits
 

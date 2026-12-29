@@ -277,7 +277,57 @@
     }).join('');
   }
 
-  function onHabitClick(event) {
+  /* ---------- in-page confirmation dialog ----------
+     Native window.confirm() can be silently suppressed by browsers (Chrome's
+     "prevent this page from creating additional dialogs" checkbox), which made
+     removing a habit look broken. This dialog always works and is themeable. */
+
+  let confirmResolver = null;
+
+  function askConfirm(options) {
+    const dialog = $('confirm-dialog');
+    const okBtn = $('confirm-ok');
+    const cancelBtn = $('confirm-cancel');
+    $('confirm-title').textContent = options.title || 'Are you sure?';
+    $('confirm-message').textContent = options.message || '';
+    okBtn.textContent = options.confirmLabel || 'confirm';
+    cancelBtn.textContent = options.cancelLabel || 'cancel';
+    return new Promise(function (resolve) {
+      confirmResolver = resolve;
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      cancelBtn.focus();
+    });
+  }
+
+  function settleConfirm(value) {
+    const dialog = $('confirm-dialog');
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    if (dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+    if (resolve) resolve(value);
+  }
+
+  function initConfirmDialog() {
+    const dialog = $('confirm-dialog');
+    $('confirm-ok').addEventListener('click', function () { settleConfirm(true); });
+    $('confirm-cancel').addEventListener('click', function () { settleConfirm(false); });
+    dialog.addEventListener('cancel', function (event) {
+      event.preventDefault(); // Esc resolves false through our own path
+      settleConfirm(false);
+    });
+    dialog.addEventListener('close', function () {
+      if (confirmResolver) { const resolve = confirmResolver; confirmResolver = null; resolve(false); }
+    });
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog) settleConfirm(false);
+    });
+  }
+
+  async function onHabitClick(event) {
     const btn = event.target.closest('button[data-action]');
     if (!btn) return;
     const habit = H.getHabit(state.habits, btn.dataset.habit);
@@ -286,8 +336,17 @@
 
     if (action === 'delete') {
       if (state.habits.length <= 1) return;
-      if (!window.confirm('Remove "' + habit.name + '"? Its logged history will be deleted too.')) return;
-      state = H.removeHabit(state, habit.id);
+      const id = habit.id;
+      const name = habit.name;
+      const confirmed = await askConfirm({
+        title: 'Remove "' + name + '"?',
+        message: 'Its logged history will be deleted too. Days that were perfect without it will be recalculated.',
+        confirmLabel: 'remove habit',
+        cancelLabel: 'keep it'
+      });
+      if (!confirmed) return;
+      if (state.habits.length <= 1 || !H.getHabit(state.habits, id)) return;
+      state = H.removeHabit(state, id);
       persist();
       render();
       const first = $('habit-list').querySelector('.habit .check');
@@ -713,6 +772,7 @@
     }
 
     initHabitDialog();
+    initConfirmDialog();
 
     const rangeButtons = document.querySelectorAll('.seg button[data-range]');
     for (let i = 0; i < rangeButtons.length; i++) {
@@ -729,8 +789,14 @@
       render();
     });
 
-    $('reset-all').addEventListener('click', function () {
-      if (!window.confirm('Reset all habits, history, and to-dos? This restores the default five and cannot be undone.')) return;
+    $('reset-all').addEventListener('click', async function () {
+      const confirmed = await askConfirm({
+        title: 'Reset all data?',
+        message: 'This restores the default five habits and clears all history and to-dos. Your theme and mode stay as they are. This cannot be undone.',
+        confirmLabel: 'reset everything',
+        cancelLabel: 'keep data'
+      });
+      if (!confirmed) return;
       state = H.sanitizeState(null);
       rangeDays = 30;
       viewMonth = { year: today.getFullYear(), month: today.getMonth() };

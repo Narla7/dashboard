@@ -756,6 +756,8 @@ h1::after {
 .btn:hover { border-color: var(--accent-deep); background: var(--surface-2); }
 .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .btn-primary:hover { border-color: var(--ink); background: var(--ink); color: var(--bg-deep); }
+.btn-danger { border-color: var(--red); background: transparent; color: var(--red); }
+.btn-danger:hover { border-color: var(--red); background: color-mix(in srgb, var(--red) 14%, var(--surface)); color: var(--red); }
 
 .text-btn {
   padding: 0 0 2px;
@@ -838,18 +840,18 @@ h1::after {
 .habit-del {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   flex: none;
-  margin: -3px -6px -3px 0;
+  margin: -4px -6px -4px 0;
   padding: 0;
   border: 1px solid transparent;
   background: none;
-  color: var(--dim);
-  font-size: 15px;
+  color: var(--muted);
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
-  opacity: .55;
+  opacity: .7;
   transition: color .15s, border-color .15s, opacity .15s;
 }
 .habit-del:hover { color: var(--red); border-color: var(--line); opacity: 1; }
@@ -1414,6 +1416,34 @@ h1::after {
 }
 .dialog-foot .btn { height: 38px; min-width: 112px; gap: 20px; }
 
+.confirm-dialog { width: min(440px, calc(100vw - 32px)); }
+.confirm-body {
+  position: relative;
+  padding: 22px 24px 18px;
+}
+.confirm-body::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 64px;
+  height: 2px;
+  background: var(--red);
+}
+.confirm-body .card-kicker { margin-bottom: 9px; }
+.confirm-body h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -.05em;
+  overflow-wrap: anywhere;
+}
+.confirm-body .dialog-sub { margin-top: 10px; }
+.confirm-foot { margin-top: 0; }
+.confirm-foot .btn { min-width: 124px; }
+
 /* ---------- responsive ---------- */
 
 /* Below 1160px the 1fr calendar column gets too narrow for five dots per cell,
@@ -1479,6 +1509,8 @@ h1::after {
   .card-head { gap: 10px; }
   .dialog-head { padding: 18px 18px 14px; }
   .dialog-head h2 { font-size: 18px; }
+  .confirm-body { padding: 18px 18px 14px; }
+  .confirm-body h2 { font-size: 18px; }
   .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 18px 14px; }
   .field--unit { grid-column: 1 / -1; }
   .color-field { padding: 0 18px 16px; }
