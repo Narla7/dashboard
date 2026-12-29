@@ -12,18 +12,21 @@
 
   const THEMES = ['reckoner', 'catppuccin', 'gruvbox', 'everforest', 'nord', 'mono'];
   const MODES = ['dark', 'light'];
-  const THEME_KEY = 'reckoner.theme';
-  const MODE_KEY = 'reckoner.mode';
+  const LEGACY_KEYS = { state: H.STORAGE_KEY, theme: 'reckoner.theme', mode: 'reckoner.mode' };
 
   let now = new Date();
   let today = H.today(now);
-  let state;
-  let storageOk = true;
+  let state = null;
+  let revision = null;
   let rangeDays = 30;
   let viewMonth = { year: today.getFullYear(), month: today.getMonth() };
   let lastChartWidth = 0;
   let theme = 'reckoner';
   let mode = 'dark';
+  let saving = false;
+  let dirty = false;
+  let retryTimer = null;
+  let intervalStarted = false;
 
   function habitColor(h) {
     if (H.isColorToken(h.color)) return 'var(--habit-' + h.color.slice(1) + ')';
@@ -31,20 +34,166 @@
     return 'var(--habit-1)';
   }
 
-  /* ---------- preferences ---------- */
+  function validTheme(value, fallback) { return THEMES.indexOf(value) !== -1 ? value : fallback; }
+  function validMode(value, fallback) { return MODES.indexOf(value) !== -1 ? value : fallback; }
 
-  function readPref(key, fallback, allowed) {
+  /* ---------- server-side CSV persistence ---------- */
+
+  function setSaveStatus(message, isError) {
+    const el = $('save-status');
+    if (!el) return;
+    el.textContent = message;
+    if (el.parentElement) el.parentElement.classList.toggle('is-error', !!isError);
+  }
+
+  function scheduleRetry() {
+    if (retryTimer) return;
+    retryTimer = window.setTimeout(function () {
+      retryTimer = null;
+      if (dirty) flush();
+    }, 2000);
+  }
+
+  function persist() {
+    if (!state) return;
+    dirty = true;
+    flush();
+  }
+
+  /* Saves are serialized so rapid clicks never race each other; every request carries
+     the last known revision so a stale tab gets a 409 instead of overwriting newer data. */
+  async function flush() {
+    if (saving || !state) return;
+    saving = true;
+    while (dirty && state) {
+      dirty = false;
+      const body = JSON.stringify({
+        state: state,
+        settings: { theme: theme, mode: mode },
+        baseRevision: revision,
+        asOf: H.dateKey(today)
+      });
+      let res;
+      try {
+        res = await fetch('/api/state', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: body
+        });
+      } catch (err) {
+        dirty = true;
+        setSaveStatus('save failed — retrying', true);
+        saving = false;
+        scheduleRetry();
+        return;
+      }
+
+      if (res.status === 409) {
+        // Another tab/device saved first. Adopt the server copy instead of clobbering it.
+        try {
+          const latest = await res.json();
+          if (latest && latest.state) {
+            state = H.sanitizeState(latest.state);
+            if (latest.settings) {
+              theme = validTheme(latest.settings.theme, theme);
+              mode = validMode(latest.settings.mode, mode);
+            }
+            revision = latest.revision;
+            dirty = false;
+            applyTheme();
+            render();
+            setSaveStatus('changed elsewhere — loaded latest', true);
+            saving = false;
+            return;
+          }
+        } catch (err) { /* fall through to retry */ }
+        dirty = true;
+        setSaveStatus('save conflict — retrying', true);
+        saving = false;
+        scheduleRetry();
+        return;
+      }
+
+      if (!res.ok) {
+        dirty = true;
+        setSaveStatus('save failed — retrying', true);
+        saving = false;
+        scheduleRetry();
+        return;
+      }
+
+      try {
+        const data = await res.json();
+        revision = data.revision;
+      } catch (err) {
+        dirty = true;
+        setSaveStatus('save failed — retrying', true);
+        saving = false;
+        scheduleRetry();
+        return;
+      }
+      setSaveStatus('saved to server', false);
+    }
+    saving = false;
+    if (dirty) flush();
+  }
+
+  /* One-time import of data left in this browser by the old localStorage-only version.
+     Only runs on a brand-new /data store, and removes the old keys after CSV save succeeds. */
+  function readLegacyBrowserData() {
     try {
-      const saved = window.localStorage.getItem(key);
-      return allowed.indexOf(saved) !== -1 ? saved : fallback;
+      const raw = window.localStorage.getItem(LEGACY_KEYS.state);
+      const legacyTheme = window.localStorage.getItem(LEGACY_KEYS.theme);
+      const legacyMode = window.localStorage.getItem(LEGACY_KEYS.mode);
+      if (!raw && !legacyTheme && !legacyMode) return null;
+      let legacyState = null;
+      if (raw) {
+        try { legacyState = H.sanitizeState(JSON.parse(raw)); } catch (err) { legacyState = null; }
+      }
+      return {
+        state: legacyState,
+        theme: THEMES.indexOf(legacyTheme) !== -1 ? legacyTheme : null,
+        mode: MODES.indexOf(legacyMode) !== -1 ? legacyMode : null
+      };
     } catch (err) {
-      return fallback;
+      return null;
     }
   }
 
-  function savePref(key, value) {
-    try { window.localStorage.setItem(key, value); } catch (err) { /* theme still applies this session */ }
+  function clearLegacyBrowserData() {
+    try {
+      window.localStorage.removeItem(LEGACY_KEYS.state);
+      window.localStorage.removeItem(LEGACY_KEYS.theme);
+      window.localStorage.removeItem(LEGACY_KEYS.mode);
+    } catch (err) { /* nothing else we can do */ }
   }
+
+  async function migrateLegacyIfNeeded(data) {
+    if (!data.fresh) return data;
+    const legacy = readLegacyBrowserData();
+    if (!legacy) return data;
+    const nextState = legacy.state || H.sanitizeState(data.state);
+    const nextSettings = {
+      theme: legacy.theme || data.settings.theme,
+      mode: legacy.mode || data.settings.mode
+    };
+    setSaveStatus('moving browser data into CSV files…', false);
+    try {
+      const res = await fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ state: nextState, settings: nextSettings, baseRevision: data.revision, asOf: H.dateKey(today) })
+      });
+      if (!res.ok) return data;
+      const saved = await res.json();
+      clearLegacyBrowserData();
+      return saved;
+    } catch (err) {
+      return data;
+    }
+  }
+
+  /* ---------- preferences ---------- */
 
   function applyTheme() {
     const root = document.documentElement;
@@ -64,52 +213,17 @@
   }
 
   function setTheme(next) {
-    if (THEMES.indexOf(next) === -1) return;
+    if (!state || THEMES.indexOf(next) === -1) return;
     theme = next;
-    savePref(THEME_KEY, theme);
     applyTheme();
+    persist();
   }
 
   function setMode(next) {
-    if (MODES.indexOf(next) === -1) return;
+    if (!state || MODES.indexOf(next) === -1) return;
     mode = next;
-    savePref(MODE_KEY, mode);
     applyTheme();
-  }
-
-  /* ---------- storage ---------- */
-
-  function loadState() {
-    let raw = null;
-    try {
-      raw = window.localStorage.getItem(H.STORAGE_KEY);
-    } catch (err) {
-      storageOk = false;
-      return H.sanitizeState(null);
-    }
-    if (!raw) return H.sanitizeState(null);
-    try {
-      return H.sanitizeState(JSON.parse(raw));
-    } catch (err) {
-      return H.sanitizeState(null); // corrupt JSON: start clean, persist() overwrites it
-    }
-  }
-
-  function updateSaveStatus() {
-    const el = $('save-status');
-    if (!el) return;
-    el.textContent = storageOk ? 'saved locally' : 'storage unavailable — changes last only for this tab';
-    el.parentElement.classList.toggle('is-error', !storageOk);
-  }
-
-  function persist() {
-    try {
-      window.localStorage.setItem(H.STORAGE_KEY, JSON.stringify(state));
-      storageOk = true;
-    } catch (err) {
-      storageOk = false;
-    }
-    updateSaveStatus();
+    persist();
   }
 
   /* ---------- focus survives full re-renders ---------- */
@@ -149,12 +263,13 @@
     const nextToday = H.today(now);
     const changed = H.dateKey(nextToday) !== H.dateKey(today);
     updateClock();
-    if (!changed) return;
+    if (!changed || !state) return;
     // Keep the calendar on "today's" month only if it was already showing it.
     if (viewMonth.year === today.getFullYear() && viewMonth.month === today.getMonth()) {
       viewMonth = { year: nextToday.getFullYear(), month: nextToday.getMonth() };
     }
     today = nextToday;
+    persist(); // refresh streaks.csv as_of for the new day
     render();
   }
 
@@ -328,6 +443,7 @@
   }
 
   async function onHabitClick(event) {
+    if (!state) return;
     const btn = event.target.closest('button[data-action]');
     if (!btn) return;
     const habit = H.getHabit(state.habits, btn.dataset.habit);
@@ -382,6 +498,7 @@
   }
 
   function openHabitDialog() {
+    if (!state) return;
     const dialog = $('habit-dialog');
     const form = $('habit-form');
     form.reset(); // name/target/step/unit back to defaults, Sky swatch checked, custom colour reset
@@ -400,6 +517,7 @@
 
   function onHabitSubmit(event) {
     event.preventDefault();
+    if (!state) return;
     const form = $('habit-form');
     const checked = form.querySelector('input[name="habit-color"]:checked');
     const color = checked ? checked.value : $('habit-color-custom').value;
@@ -484,6 +602,7 @@
 
   function onTodoSubmit(event) {
     event.preventDefault();
+    if (!state) return;
     const input = $('todo-input');
     const text = input.value.trim().slice(0, H.MAX_TODO_LEN);
     if (!text) { input.value = ''; return; }
@@ -503,6 +622,7 @@
   }
 
   function onTodoListClick(event) {
+    if (!state) return;
     const btn = event.target.closest('button[data-todo-action]');
     if (!btn) return;
     const id = btn.dataset.id;
@@ -667,6 +787,7 @@
   }
 
   function redrawTrend() {
+    if (!state) return;
     const chart = $('trend-chart');
     if (!chart) return;
     const width = chart.clientWidth;
@@ -725,6 +846,7 @@
   }
 
   function shiftMonth(delta) {
+    if (!state) return;
     let month = viewMonth.month + delta;
     let year = viewMonth.year;
     if (month < 0) { month = 11; year--; }
@@ -736,6 +858,7 @@
   /* ---------- render + events ---------- */
 
   function render() {
+    if (!state) return;
     const focusKey = captureFocus();
     updateClock();
     renderCopy();
@@ -744,22 +867,16 @@
     renderTodos();
     renderInsights();
     renderCalendar();
-    updateSaveStatus();
     restoreFocus(focusKey);
   }
 
-  function init() {
-    state = loadState();
-    theme = readPref(THEME_KEY, 'reckoner', THEMES);
-    mode = readPref(MODE_KEY, 'dark', MODES);
-    applyTheme();
-    persist();
-
+  function bindEvents() {
     $('habit-list').addEventListener('click', onHabitClick);
     $('todo-form').addEventListener('submit', onTodoSubmit);
     $('todo-list').addEventListener('click', onTodoListClick);
     $('todo-input').addEventListener('input', function () { $('todo-input').setCustomValidity(''); });
     $('todo-clear').addEventListener('click', function () {
+      if (!state) return;
       state = Object.assign({}, state, { todos: state.todos.filter(function (t) { return !t.done; }) });
       persist();
       render();
@@ -777,6 +894,7 @@
     const rangeButtons = document.querySelectorAll('.seg button[data-range]');
     for (let i = 0; i < rangeButtons.length; i++) {
       rangeButtons[i].addEventListener('click', function () {
+        if (!state) return;
         rangeDays = Number(rangeButtons[i].dataset.range);
         render();
       });
@@ -785,14 +903,16 @@
     $('cal-prev').addEventListener('click', function () { shiftMonth(-1); });
     $('cal-next').addEventListener('click', function () { shiftMonth(1); });
     $('cal-today').addEventListener('click', function () {
+      if (!state) return;
       viewMonth = { year: today.getFullYear(), month: today.getMonth() };
       render();
     });
 
     $('reset-all').addEventListener('click', async function () {
+      if (!state) return;
       const confirmed = await askConfirm({
         title: 'Reset all data?',
-        message: 'This restores the default five habits and clears all history and to-dos. Your theme and mode stay as they are. This cannot be undone.',
+        message: 'This restores the default five habits and clears all history and to-dos in the server CSV files. Your theme and mode stay as they are. This cannot be undone.',
         confirmLabel: 'reset everything',
         cancelLabel: 'keep data'
       });
@@ -813,9 +933,46 @@
       });
       observer.observe($('insights-body'));
     }
+  }
 
-    render();
-    window.setInterval(tick, 15000);
+  async function fetchInitialState() {
+    const res = await fetch('/api/state', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+
+  async function boot() {
+    try {
+      const initial = await fetchInitialState();
+      const data = await migrateLegacyIfNeeded(initial);
+      state = H.sanitizeState(data && data.state ? data.state : initial.state);
+      const settings = (data && data.settings) || initial.settings || {};
+      theme = validTheme(settings.theme, 'reckoner');
+      mode = validMode(settings.mode, 'dark');
+      revision = data && data.revision ? data.revision : initial.revision;
+      now = new Date();
+      today = H.today(now);
+      viewMonth = { year: today.getFullYear(), month: today.getMonth() };
+      applyTheme();
+      render();
+      $('add-habit').disabled = false;
+      setSaveStatus('saved to server', false);
+      if (!intervalStarted) {
+        intervalStarted = true;
+        window.setInterval(tick, 15000);
+      }
+    } catch (err) {
+      setSaveStatus('cannot reach server — retrying', true);
+      window.setTimeout(boot, 2000);
+    }
+  }
+
+  function init() {
+    updateClock();
+    $('habit-list').innerHTML = '<li class="empty">// loading data from server…</li>';
+    setSaveStatus('connecting…', false);
+    bindEvents();
+    boot();
   }
 
   init();

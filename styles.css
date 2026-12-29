@@ -753,9 +753,10 @@ h1::after {
   cursor: pointer;
   transition: background .18s, border-color .18s, color .18s;
 }
-.btn:hover { border-color: var(--accent-deep); background: var(--surface-2); }
+.btn:not(:disabled):hover { border-color: var(--accent-deep); background: var(--surface-2); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-.btn-primary:hover { border-color: var(--ink); background: var(--ink); color: var(--bg-deep); }
+.btn-primary:not(:disabled):hover { border-color: var(--ink); background: var(--ink); color: var(--bg-deep); }
 .btn-danger { border-color: var(--red); background: transparent; color: var(--red); }
 .btn-danger:hover { border-color: var(--red); background: color-mix(in srgb, var(--red) 14%, var(--surface)); color: var(--red); }
 

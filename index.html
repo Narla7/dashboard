@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>reckoner / habits</title>
-  <meta name="description" content="Local-first personal habit and streak dashboard. Add your own habits, themes, and dark or light mode.">
+  <meta name="description" content="Self-hosted personal habit and streak dashboard. CSV data lives on the server in /data.">
   <meta name="theme-color" content="#121110">
   <link rel="icon" href="assets/arch.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
-  <script src="theme-init.js"></script>
+  <script src="/api/bootstrap.js"></script>
   <link rel="stylesheet" href="styles.css">
   <script src="habits.js" defer></script>
   <script src="app.js" defer></script>
@@ -57,7 +57,7 @@
             </div>
           </div>
         </div>
-        <button id="add-habit" class="btn btn-primary hero-add" type="button">
+        <button id="add-habit" class="btn btn-primary hero-add" type="button" disabled>
           <span>Add habit</span><span aria-hidden="true">+</span>
         </button>
       </aside>
@@ -76,7 +76,7 @@
           </div>
           <span class="tag" id="today-tag" role="status">0 / 5 done</span>
         </header>
-        <ul class="habit-list" id="habit-list"></ul>
+        <ul class="habit-list" id="habit-list"><li class="empty">// loading data from server…</li></ul>
         <div class="card-foot">
           <span><b>tick</b> completes / resets · <b>− +</b> logs progress · <b>×</b> removes</span>
           <span id="streak-rule-foot">all 5 = streak day</span>
@@ -139,9 +139,9 @@
 
     <footer class="footer">
       <div class="footer-left">
-        <span class="footer-status"><span class="dot" aria-hidden="true"></span><span id="save-status">saved locally</span></span>
+        <span class="footer-status"><span class="dot" aria-hidden="true"></span><span id="save-status">connecting…</span></span>
         <span>reckoner / habits</span>
-        <span>no account · no network</span>
+        <span>csv files · server-side</span>
       </div>
       <button id="reset-all" class="reset-btn" type="button">reset all data</button>
     </footer>

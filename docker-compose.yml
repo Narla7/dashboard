@@ -2,5 +2,11 @@ services:
   dashboard:
     build: .
     ports:
-      - "67:80"
+      - "67:8080"
+    volumes:
+      - dashboard-data:/data
     restart: unless-stopped
+
+volumes:
+  dashboard-data:
+    name: dashboard-data

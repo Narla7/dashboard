@@ -140,9 +140,9 @@
     return streakBack(log, function (k) { return allDoneOn(habits, log, k); }, fromDate);
   }
 
-  function bestOverallStreak(habits, log) {
+  function bestStreak(log, predicate) {
     const complete = Object.keys(log || {})
-      .filter(function (k) { return parseKey(k) && allDoneOn(habits, log, k); })
+      .filter(function (k) { return parseKey(k) && predicate(k); })
       .sort();
     let best = 0;
     let run = 0;
@@ -154,6 +154,46 @@
       prev = k;
     }
     return best;
+  }
+
+  function bestOverallStreak(habits, log) {
+    return bestStreak(log, function (k) { return allDoneOn(habits, log, k); });
+  }
+
+  function habitBestStreak(habits, log, id) {
+    return bestStreak(log, function (k) { return isDoneOn(habits, log, k, id); });
+  }
+
+  function completedDayCount(habits, log, predicate) {
+    return Object.keys(log || {}).filter(function (k) { return parseKey(k) && predicate(k); }).length;
+  }
+
+  /* Rows for /data/streaks.csv (derived snapshot, one overall row + one per habit). */
+  function buildStreakRows(habits, log, asOf) {
+    const list = Array.isArray(habits) ? habits : [];
+    const ref = typeof asOf === 'string' && parseKey(asOf) ? parseKey(asOf) : dayOf(asOf || new Date());
+    const asOfKey = dateKey(ref);
+    const rows = [{
+      as_of: asOfKey,
+      scope: 'overall',
+      habit_id: '',
+      name: 'All habits',
+      current_streak: overallStreak(list, log, ref),
+      best_streak: bestOverallStreak(list, log),
+      total_days_done: completedDayCount(list, log, function (k) { return allDoneOn(list, log, k); })
+    }];
+    list.forEach(function (h) {
+      rows.push({
+        as_of: asOfKey,
+        scope: 'habit',
+        habit_id: h.id,
+        name: h.name,
+        current_streak: habitStreak(list, log, h.id, ref),
+        best_streak: habitBestStreak(list, log, h.id),
+        total_days_done: completedDayCount(list, log, function (k) { return isDoneOn(list, log, k, h.id); })
+      });
+    });
+    return rows;
   }
 
   function rangeStats(habits, log, days, endDate) {
@@ -408,6 +448,8 @@
     habitStreak: habitStreak,
     overallStreak: overallStreak,
     bestOverallStreak: bestOverallStreak,
+    habitBestStreak: habitBestStreak,
+    buildStreakRows: buildStreakRows,
     rangeStats: rangeStats,
     monthData: monthData,
     addHabit: addHabit,

@@ -284,6 +284,33 @@ test('removeHabit drops the habit and its history but refuses to remove the last
   assert.equal(H.removeHabit(one, 'water'), one);
 });
 
+test('buildStreakRows summarises overall and per-habit streaks for streaks.csv', () => {
+  const habits = defaultHabits().concat([waterHabit()]);
+  const log = {
+    '2026-12-27': Object.assign(fullDay(), { water: 8 }),
+    '2026-12-28': fullDay(),
+    '2026-12-29': Object.assign(fullDay(), { water: 8 })
+  };
+  const rows = H.buildStreakRows(habits, log, '2026-12-29');
+  assert.equal(rows.length, habits.length + 1);
+  assert.deepEqual(rows[0], { as_of: '2026-12-29', scope: 'overall', habit_id: '', name: 'All habits', current_streak: 1, best_streak: 1, total_days_done: 2 });
+  const reading = rows.find(r => r.habit_id === 'reading');
+  assert.deepEqual(reading, { as_of: '2026-12-29', scope: 'habit', habit_id: 'reading', name: 'Reading', current_streak: 3, best_streak: 3, total_days_done: 3 });
+  const water = rows.find(r => r.habit_id === 'water');
+  assert.deepEqual(water, { as_of: '2026-12-29', scope: 'habit', habit_id: 'water', name: 'Drink water', current_streak: 1, best_streak: 1, total_days_done: 2 });
+  assert.equal(H.habitBestStreak(habits, log, 'water'), 1);
+  assert.equal(H.habitBestStreak(habits, log, 'reading'), 3);
+
+  // Without today's water entry the current streak reads from yesterday and is still 1;
+  // add a four-day run earlier to prove best_streak differs from current_streak.
+  const runLog = { '2026-12-01': fullDay(), '2026-12-02': fullDay(), '2026-12-03': fullDay(), '2026-12-04': fullDay() };
+  const runRows = H.buildStreakRows(defaultHabits(), runLog, '2026-12-29');
+  assert.equal(runRows[0].current_streak, 0);
+  assert.equal(runRows[0].best_streak, 4);
+  assert.equal(runRows[0].total_days_done, 4);
+  assert.equal(runRows[0].as_of, '2026-12-29');
+});
+
 test('sanitizeState survives malformed storage, migrates v1 data, and enforces caps', () => {
   // Legacy shape from the first release: no habits array.
   const legacy = H.sanitizeState({
