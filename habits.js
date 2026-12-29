@@ -360,7 +360,7 @@
 
   function removeHabit(state, id) {
     const current = state && Array.isArray(state.habits) ? state.habits : [];
-    if (current.length <= 1 || !getHabit(current, id)) return state;
+    if (!getHabit(current, id)) return state;
     const habits = current.filter(function (h) { return h.id !== id; });
     const log = {};
     Object.keys(state.log || {}).forEach(function (key) {
@@ -414,8 +414,13 @@
         const h = cleanHabit(rh, used, i);
         if (h) out.habits.push(h);
       });
+      // An intentionally empty habit list stays empty; only an array of corrupt rows
+      // (rows existed, none valid) falls back to the default five. A missing habits.csv
+      // means a brand-new/legacy store and gets the defaults too (handled in the else).
+      if (raw.habits.length > 0 && out.habits.length === 0) out.habits = defaultHabits();
+    } else {
+      out.habits = defaultHabits();
     }
-    if (!out.habits.length) out.habits = defaultHabits();
 
     if (raw.log && typeof raw.log === 'object' && !Array.isArray(raw.log)) {
       Object.keys(raw.log).slice(0, 5000).forEach(function (key) {

@@ -169,9 +169,12 @@ Default five:
 
 Ticking a numeric habit marks it complete; ticking it again resets it to zero. The `×` on a
 habit removes it after in-page confirmation, including its logged history — historical
-"perfect days" are recalculated from the remaining habits. The last remaining habit can't be
-removed. Adding a habit also applies to history: earlier days without it no longer count as
-perfect or as part of a streak.
+"perfect days" are recalculated from the remaining habits. **Every habit can be removed,
+including the last one:** with zero habits the dashboard shows an empty state with an
+Add a habit button and zero stats. `habits.csv` and `log.csv` stay header-only, `streaks.csv`
+keeps only its overall row, and the default five do not come back on reload or restart. Adding
+a habit from that state starts a fresh list. Adding a habit also applies to history: earlier
+days without it no longer count as perfect or as part of a streak.
 
 ## API
 

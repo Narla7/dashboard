@@ -365,6 +365,54 @@ test('state saves: stale revision gets 409, bad payloads rejected or sanitised, 
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
 
+test('a user can remove every habit; the empty list and to-dos persist across restart', async () => {
+  const dataDir = tempDir();
+  try {
+    let { server, base } = await start(dataDir);
+    try {
+      const admin = new Client(base);
+      const user = await setupAdmin(admin);
+      const dir = userDir(dataDir, user.id);
+      const initial = (await admin.get('/api/state')).data;
+      const emptied = {
+        habits: [],
+        log: { '2026-12-29': { studying: 120 } },
+        todos: [{ id: 't1', text: 'keep this todo', done: false, createdAt: 1 }]
+      };
+      const saved = await admin.put('/api/state', { state: emptied, settings: { theme: 'mono', mode: 'light' }, baseRevision: initial.revision, asOf: '2026-12-29' });
+      assert.equal(saved.status, 200);
+      assert.deepEqual(saved.data.state.habits, []);
+      assert.deepEqual(saved.data.state.log, {}); // orphaned log rows are dropped
+      assert.equal(saved.data.state.todos.length, 1);
+      assert.deepEqual(readCsv(dir, 'habits.csv'), []);
+      assert.deepEqual(readCsv(dir, 'log.csv'), []);
+      const streaks = readCsv(dir, 'streaks.csv');
+      assert.equal(streaks.length, 1); // overall row only
+      assert.equal(streaks[0].scope, 'overall');
+      assert.equal(streaks[0].total_days_done, '0');
+
+      await stop(server);
+      ({ server, base } = await start(dataDir));
+      admin.base = base;
+      const again = await admin.get('/api/state');
+      assert.equal(again.status, 200);
+      assert.deepEqual(again.data.state.habits, []);
+      assert.deepEqual(again.data.state.log, {});
+      assert.equal(again.data.state.todos[0].text, 'keep this todo');
+      assert.deepEqual(again.data.settings, { theme: 'mono', mode: 'light' });
+
+      // adding a habit from the empty state starts a clean list
+      const addedState = Object.assign({}, again.data.state, {
+        habits: [{ id: 'fresh', name: 'Fresh start', note: 'daily check', target: 1, step: 1, unit: '', color: '#7aa2f7' }]
+      });
+      const added = await admin.put('/api/state', { state: addedState, settings: again.data.settings, baseRevision: again.data.revision, asOf: '2026-12-29' });
+      assert.equal(added.status, 200);
+      assert.deepEqual(added.data.state.habits.map((h) => h.id), ['fresh']);
+      assert.equal(readCsv(dir, 'habits.csv').length, 1);
+    } finally { await stop(server); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
 test('static files, CSP headers, bootstrap script, 404s and health endpoint', async () => {
   const dataDir = tempDir();
   try {

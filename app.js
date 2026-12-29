@@ -313,10 +313,12 @@
 
   function renderCopy() {
     const n = state.habits.length;
-    $('tagline').textContent = n === 1
-      ? '1 habit. Complete it to keep the streak alive.'
-      : n + ' habits. All ' + n + ' keep the streak alive.';
-    $('streak-rule-foot').textContent = n === 1 ? '1 habit = streak day' : 'all ' + n + ' = streak day';
+    $('tagline').textContent = n === 0
+      ? 'No habits yet. Add one to start a streak.'
+      : (n === 1
+        ? '1 habit. Complete it to keep the streak alive.'
+        : n + ' habits. All ' + n + ' keep the streak alive.');
+    $('streak-rule-foot').textContent = n === 0 ? 'add a habit to begin' : (n === 1 ? '1 habit = streak day' : 'all ' + n + ' = streak day');
   }
 
   /* ---------- summary strip ---------- */
@@ -329,28 +331,34 @@
     const streak = H.overallStreak(list, state.log, today);
     const best = H.bestOverallStreak(list, state.log);
     const lifetime = H.lifetimeStats(list, state.log, trackingStartDate(), today);
-    const pct = Math.round((done / n) * 100);
+    const pct = n ? Math.round((done / n) * 100) : 0;
 
     const sparks = [];
     for (let i = 13; i >= 0; i--) {
       const d = H.addDays(today, -i);
       const c = H.countDoneOn(list, state.log, H.dateKey(d));
-      const h = Math.round(8 + (c / n) * 92);
-      const cls = c === n ? 'full' : (c > 0 ? 'part' : '');
+      const h = n ? Math.round(8 + (c / n) * 92) : 8;
+      const cls = (n > 0 && c === n) ? 'full' : (c > 0 ? 'part' : '');
       sparks.push('<span class="' + cls + '" style="height:' + h + '%" title="' + H.dateKey(d) + ': ' + c + '/' + n + '"></span>');
     }
 
     let streakFoot;
-    if (done === n) streakFoot = 'all ' + n + ' in today · keep it alive';
+    if (n === 0) streakFoot = 'add a habit to start tracking';
+    else if (done === n) streakFoot = 'all ' + n + ' in today · keep it alive';
     else if (streak > 0) streakFoot = 'today still open';
     else streakFoot = n === 1 ? 'one complete day starts it' : 'all ' + n + ' in a day starts it';
+
+    let todayFoot;
+    if (n === 0) todayFoot = '<b>add</b> a habit to begin';
+    else if (done === n) todayFoot = '<b>clean sweep</b> — all ' + n + ' done';
+    else todayFoot = '<b>' + (n - done) + '</b> remaining today';
 
     $('stats').innerHTML =
       '<div class="stat">' +
         '<p class="stat-label"><span>01</span> today</p>' +
         '<div class="stat-top"><div class="stat-value">' + done + '<small>/ ' + n + ' ' + (n === 1 ? 'habit' : 'habits') + '</small></div></div>' +
         '<div class="bar" role="progressbar" aria-label="Today\'s habits complete" aria-valuemin="0" aria-valuemax="' + n + '" aria-valuenow="' + done + '"><i style="width:' + pct + '%"></i></div>' +
-        '<p class="stat-foot">' + (done === n ? '<b>clean sweep</b> — all ' + n + ' done' : '<b>' + (n - done) + '</b> remaining today') + '</p>' +
+        '<p class="stat-foot">' + todayFoot + '</p>' +
       '</div>' +
       '<div class="stat">' +
         '<p class="stat-label"><span>02</span> current streak</p>' +
@@ -381,6 +389,15 @@
     const doneCount = H.countDoneOn(list, state.log, key);
     $('today-tag').textContent = doneCount + ' / ' + n + ' done';
 
+    if (n === 0) {
+      $('habit-list').innerHTML =
+        '<li class="habit-empty">' +
+          '<p>// no habits yet — add one to start a streak</p>' +
+          '<button class="btn btn-primary" type="button" data-action="add-first"><span>Add a habit</span><span aria-hidden="true">+</span></button>' +
+        '</li>';
+      return;
+    }
+
     $('habit-list').innerHTML = list.map(function (h) {
       const val = H.valueOn(list, state.log, key, h.id);
       const done = val >= h.target;
@@ -390,7 +407,6 @@
       const id = esc(h.id);
       const name = esc(h.name);
       const checkLabel = (done ? 'Mark ' + h.name + ' not done for today' : 'Mark ' + h.name + ' done for today');
-      const canDelete = n > 1;
       const unitText = h.unit ? ' ' + esc(h.unit) : '';
 
       let stepper = '';
@@ -417,7 +433,7 @@
               '<span class="habit-swatch" aria-hidden="true"></span>' +
               '<span class="habit-name">' + name + '</span>' +
               '<span class="habit-streak' + (streak > 0 ? ' is-hot' : '') + '" title="Consecutive days at target">' + streak + 'd streak</span>' +
-              '<button class="habit-del" type="button" data-action="delete" data-habit="' + id + '" data-focus="habit:' + id + ':delete" aria-label="Remove habit: ' + name + '" title="' + (canDelete ? 'Remove habit' : 'At least one habit is required') + '"' + (canDelete ? '' : ' disabled') + '>&times;</button>' +
+              '<button class="habit-del" type="button" data-action="delete" data-habit="' + id + '" data-focus="habit:' + id + ':delete" aria-label="Remove habit: ' + name + '" title="Remove habit">&times;</button>' +
             '</div>' +
             '<div class="habit-meta">' + esc(h.note) + '</div>' +
             progress +
@@ -534,12 +550,12 @@
     if (!state) return;
     const btn = event.target.closest('button[data-action]');
     if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'add-first') { openHabitDialog(); return; }
     const habit = H.getHabit(state.habits, btn.dataset.habit);
     if (!habit) return;
-    const action = btn.dataset.action;
 
     if (action === 'delete') {
-      if (state.habits.length <= 1) return;
       const id = habit.id;
       const name = habit.name;
       const confirmed = await askConfirm({
@@ -549,12 +565,13 @@
         cancelLabel: 'keep it'
       }, btn);
       if (!confirmed) return;
-      if (state.habits.length <= 1 || !H.getHabit(state.habits, id)) return;
+      if (!H.getHabit(state.habits, id)) return;
       state = H.removeHabit(state, id);
       persist();
       render();
       const first = $('habit-list').querySelector('.habit .check');
       if (first) first.focus({ preventScroll: true });
+      else $('add-habit').focus({ preventScroll: true });
       return;
     }
 
@@ -827,15 +844,17 @@
     const daysLabel = stats.days + (stats.days === 1 ? ' day' : ' days');
     $('insights-days').textContent = daysLabel;
 
-    const legend = list.map(function (h) {
-      const d = stats.perHabit[h.id];
-      return '<li style="--habit:' + habitColor(h) + '">' +
-        '<span class="legend-swatch" aria-hidden="true"></span>' +
-        '<span class="legend-name">' + esc(h.name) + '</span>' +
-        '<span class="legend-count" title="' + d.doneDays + ' of ' + stats.days + ' tracked days at target">' + d.doneDays + '/' + stats.days + '</span>' +
-        '<span class="legend-pct">' + pctText(d.frac) + '</span>' +
-      '</li>';
-    }).join('');
+    const legend = list.length === 0
+      ? '<li class="legend-empty">// add a habit to see per-habit rates</li>'
+      : list.map(function (h) {
+        const d = stats.perHabit[h.id];
+        return '<li style="--habit:' + habitColor(h) + '">' +
+          '<span class="legend-swatch" aria-hidden="true"></span>' +
+          '<span class="legend-name">' + esc(h.name) + '</span>' +
+          '<span class="legend-count" title="' + d.doneDays + ' of ' + stats.days + ' tracked days at target">' + d.doneDays + '/' + stats.days + '</span>' +
+          '<span class="legend-pct">' + pctText(d.frac) + '</span>' +
+        '</li>';
+      }).join('');
 
     $('insights-body').innerHTML =
       '<div class="insight-top">' +
@@ -903,9 +922,11 @@
       '</div>';
     }).join('');
 
-    const legend = list.map(function (h) {
-      return '<span style="--habit:' + habitColor(h) + '"><i aria-hidden="true"></i>' + esc(h.name) + '</span>';
-    }).join('');
+    const legend = list.length === 0
+      ? '<span class="cal-legend-empty">// no habits yet</span>'
+      : list.map(function (h) {
+        return '<span style="--habit:' + habitColor(h) + '"><i aria-hidden="true"></i>' + esc(h.name) + '</span>';
+      }).join('');
 
     const body = $('calendar-body');
     body.className = 'calendar-body' + (n > 5 ? ' is-many' : '');

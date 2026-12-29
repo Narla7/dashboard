@@ -307,7 +307,7 @@ test('addHabit rejects bad names, duplicates, targets, steps, units, colours and
   assert.match(H.addHabit(full, { name: 'One more', target: 2, color: '#7aa2f7' }).error, /limit/i);
 });
 
-test('removeHabit drops the habit and its history but refuses to remove the last one', () => {
+test('removeHabit drops the habit and its history, including the last remaining habit', () => {
   const habits = defaultHabits().concat([waterHabit()]);
   const log = {
     '2026-12-27': Object.assign(fullDay(), { water: 8 }),
@@ -329,8 +329,52 @@ test('removeHabit drops the habit and its history but refuses to remove the last
   assert.equal(four.log['2026-12-28'].studying, undefined);
 
   assert.equal(H.removeHabit(four, 'missing'), four);
-  let one = stateWith({}, [waterHabit()]);
-  assert.equal(H.removeHabit(one, 'water'), one);
+  const one = stateWith({
+    '2026-12-27': { water: 8 },
+    '2026-12-28': { water: 4 },
+    '2026-12-29': { water: 8 }
+  }, [waterHabit()], [{ id: 't1', text: 'keep me', done: false, createdAt: 1 }]);
+  const empty = H.removeHabit(one, 'water');
+  assert.equal(empty.habits.length, 0);
+  assert.deepEqual(empty.log, {});
+  assert.deepEqual(empty.todos, one.todos); // to-dos survive removing every habit
+  assert.equal(H.overallStreak(empty.habits, empty.log, NOW), 0);
+  assert.equal(H.bestOverallStreak(empty.habits, empty.log), 0);
+});
+
+test('zero habits is a valid state: stats stay zero and adding starts fresh', () => {
+  const habits = [];
+  const log = {};
+  assert.equal(H.allDoneOn(habits, log, '2026-12-29'), false);
+  assert.equal(H.overallStreak(habits, log, NOW), 0);
+  assert.equal(H.bestOverallStreak(habits, log), 0);
+
+  const s = H.lifetimeStats(habits, log, '2026-12-27', NOW);
+  assert.equal(s.days, 3);
+  assert.equal(s.possible, 0);
+  assert.equal(s.rate, 0);
+  assert.equal(s.totalDone, 0);
+  assert.deepEqual(s.perHabit, {});
+  assert.equal(s.series.length, 3);
+  assert.equal(s.series[0].ratio, 0);
+
+  const m = H.monthData(habits, log, 2026, 11, NOW);
+  assert.equal(m.perfect, 0);
+  assert.equal(m.rate, 0);
+  assert.equal(m.cells.every((c) => c.doneIds.length === 0 && c.perfect === false), true);
+
+  assert.deepEqual(H.buildStreakRows(habits, log, '2026-12-29'), [
+    { as_of: '2026-12-29', scope: 'overall', habit_id: '', name: 'All habits', current_streak: 0, best_streak: 0, total_days_done: 0 }
+  ]);
+
+  const clean = H.sanitizeState({ habits: [], log: { '2026-12-29': { ghost: 1 }, bad: { x: 1 } }, todos: [] });
+  assert.equal(clean.habits.length, 0); // empty array is preserved, not replaced with defaults
+  assert.deepEqual(clean.log, {});
+
+  const added = H.addHabit(clean, { id: 'fresh', name: 'Fresh start', target: 2, color: '#7aa2f7' });
+  assert.equal(added.error, null);
+  assert.equal(added.state.habits.length, 1);
+  assert.equal(added.state.habits[0].id, 'fresh');
 });
 
 test('buildStreakRows summarises overall and per-habit streaks for streaks.csv', () => {
@@ -417,7 +461,8 @@ test('sanitizeState survives malformed storage, migrates v1 data, and enforces c
   assert.equal(clean.todos[2].text.length, H.MAX_TODO_LEN);
 
   assert.equal(H.sanitizeState(null).habits.length, 5);
-  assert.equal(H.sanitizeState({ habits: [] }).habits.length, 5);
-  assert.equal(H.sanitizeState({ habits: [{ name: '' }, null] }).habits.length, 5);
+  assert.equal(H.sanitizeState({ habits: [] }).habits.length, 0);
+  assert.equal(H.sanitizeState({ log: {}, todos: [] }).habits.length, 5); // missing habits list = legacy default
+  assert.equal(H.sanitizeState({ habits: [{ name: '' }, null] }).habits.length, 5); // all rows corrupt -> recover defaults
   assert.equal(H.sanitizeState({ habits: Array.from({ length: 30 }, (_, i) => ({ id: 'h' + i, name: 'Habit ' + i, target: 1, color: '#7aa2f7' })) }).habits.length, H.MAX_HABITS);
 });
