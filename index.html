@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>reckoner / habits</title>
-  <meta name="description" content="Self-hosted personal habit and streak dashboard. CSV data lives on the server in /data.">
+  <meta name="description" content="Self-hosted personal habit and streak dashboard. Per-user CSV data lives on the server in /data.">
   <meta name="theme-color" content="#121110">
   <link rel="icon" href="assets/arch.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -26,9 +26,40 @@
     </symbol>
   </svg>
 
-  <main id="main" class="wrap">
-    <noscript><p class="noscript">// this dashboard needs JavaScript to track habits in this browser.</p></noscript>
+  <noscript><p class="noscript wrap">// this dashboard needs JavaScript to run.</p></noscript>
 
+  <section id="auth-screen" class="auth-screen wrap" aria-labelledby="auth-title" hidden>
+    <div class="auth-card">
+      <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Reckoner <i>/</i> habits</p>
+      <h1 id="auth-title">Sign in</h1>
+      <p class="auth-sub" id="auth-sub">Your habits, streaks and to-dos live in this server's CSV files.</p>
+      <form id="auth-form" class="auth-form" novalidate>
+        <label class="field">
+          <span class="field-label">Username</span>
+          <input id="auth-username" type="text" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </label>
+        <label class="field" id="auth-display-field" hidden>
+          <span class="field-label">Display name <em>optional</em></span>
+          <input id="auth-display" type="text" maxlength="40" autocomplete="name">
+        </label>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <input id="auth-password" type="password" maxlength="200" autocomplete="current-password" required>
+        </label>
+        <label class="field" id="auth-confirm-field" hidden>
+          <span class="field-label">Confirm password</span>
+          <input id="auth-confirm" type="password" maxlength="200" autocomplete="new-password">
+        </label>
+        <p id="auth-error" class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary auth-submit" id="auth-submit" type="submit">
+          <span id="auth-submit-label">Sign in</span><span aria-hidden="true">&rarr;</span>
+        </button>
+      </form>
+      <p class="auth-foot" id="auth-foot">Accounts are created by an admin after first-time setup.</p>
+    </div>
+  </section>
+
+  <main id="main" class="wrap" hidden>
     <section class="hero" id="top" aria-labelledby="date-title">
       <div class="hero-copy">
         <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Personal <i>/</i> daily protocol</p>
@@ -37,6 +68,16 @@
       </div>
 
       <aside class="hero-side" aria-label="Dashboard controls">
+        <div class="account-bar">
+          <span class="account-id">
+            <b id="user-name">user</b>
+            <span class="role-chip" id="user-role">user</span>
+          </span>
+          <span class="account-actions">
+            <button id="open-users" class="text-btn" type="button" hidden>users</button>
+            <button id="logout-btn" class="text-btn" type="button">log out</button>
+          </span>
+        </div>
         <div class="prefs">
           <div class="pref-field">
             <label class="pref-label" for="theme-select">Theme</label>
@@ -147,102 +188,158 @@
     </footer>
   </main>
 
-  <dialog id="habit-dialog" class="dialog" aria-labelledby="habit-dialog-title">
-    <form id="habit-form" class="habit-form" novalidate>
-      <header class="dialog-head">
-        <p class="card-kicker"><span>new</span> / habit</p>
-        <h2 id="habit-dialog-title">Add a habit</h2>
-        <p class="dialog-sub">One daily target. It joins today, streaks, insights and the calendar right away.</p>
-      </header>
+  <div id="modal-root" class="modal-root" hidden>
+    <div class="modal-backdrop" id="modal-backdrop" aria-hidden="true"></div>
+    <div class="modal-stack">
 
-      <div class="form-grid">
-        <label class="field field--full">
-          <span class="field-label">Name</span>
-          <input id="habit-name" name="name" type="text" maxlength="40" placeholder="e.g. Drink water" autocomplete="off" autofocus required>
-        </label>
-        <label class="field">
-          <span class="field-label">Daily target</span>
-          <input id="habit-target" name="target" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric" required>
-        </label>
-        <label class="field">
-          <span class="field-label">Step <em>per + click</em></span>
-          <input id="habit-step" name="step" type="number" min="1" max="100000" step="1" placeholder="1" inputmode="numeric">
-        </label>
-        <label class="field field--unit">
-          <span class="field-label">Unit <em>optional</em></span>
-          <input id="habit-unit" name="unit" type="text" maxlength="12" placeholder="pages, min…" autocomplete="off">
-        </label>
-      </div>
+      <section id="habit-modal" class="dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title" hidden>
+        <form id="habit-form" class="habit-form" novalidate>
+          <header class="dialog-head">
+            <p class="card-kicker"><span>new</span> / habit</p>
+            <h2 id="habit-dialog-title">Add a habit</h2>
+            <p class="dialog-sub">One daily target. It joins today, streaks, insights and the calendar right away.</p>
+          </header>
 
-      <fieldset class="color-field">
-        <legend class="field-label">Colour</legend>
-        <div class="color-row" id="habit-colors">
-          <label class="color-option" title="Lime">
-            <input class="sr-only" type="radio" name="habit-color" value="#a9b665" aria-label="Lime">
-            <span class="swatch" style="--swatch:#a9b665"></span>
-          </label>
-          <label class="color-option" title="Green">
-            <input class="sr-only" type="radio" name="habit-color" value="#89b482" aria-label="Green">
-            <span class="swatch" style="--swatch:#89b482"></span>
-          </label>
-          <label class="color-option" title="Teal">
-            <input class="sr-only" type="radio" name="habit-color" value="#7daea3" aria-label="Teal">
-            <span class="swatch" style="--swatch:#7daea3"></span>
-          </label>
-          <label class="color-option" title="Sky">
-            <input class="sr-only" type="radio" name="habit-color" value="#7aa2f7" aria-label="Sky" checked>
-            <span class="swatch" style="--swatch:#7aa2f7"></span>
-          </label>
-          <label class="color-option" title="Purple">
-            <input class="sr-only" type="radio" name="habit-color" value="#b48ead" aria-label="Purple">
-            <span class="swatch" style="--swatch:#b48ead"></span>
-          </label>
-          <label class="color-option" title="Rose">
-            <input class="sr-only" type="radio" name="habit-color" value="#d3869b" aria-label="Rose">
-            <span class="swatch" style="--swatch:#d3869b"></span>
-          </label>
-          <label class="color-option" title="Red">
-            <input class="sr-only" type="radio" name="habit-color" value="#ea6962" aria-label="Red">
-            <span class="swatch" style="--swatch:#ea6962"></span>
-          </label>
-          <label class="color-option" title="Orange">
-            <input class="sr-only" type="radio" name="habit-color" value="#e78a4e" aria-label="Orange">
-            <span class="swatch" style="--swatch:#e78a4e"></span>
-          </label>
-          <label class="color-option" title="Gold">
-            <input class="sr-only" type="radio" name="habit-color" value="#d8a657" aria-label="Gold">
-            <span class="swatch" style="--swatch:#d8a657"></span>
-          </label>
-          <label class="color-option" title="Sand">
-            <input class="sr-only" type="radio" name="habit-color" value="#d7c483" aria-label="Sand">
-            <span class="swatch" style="--swatch:#d7c483"></span>
-          </label>
-          <label class="color-custom" id="habit-color-custom-wrap" title="Custom colour">
-            <input type="color" id="habit-color-custom" value="#7aa2f7" aria-label="Custom colour">
-            <span>Custom</span>
-          </label>
+          <div class="form-grid">
+            <label class="field field--full">
+              <span class="field-label">Name</span>
+              <input id="habit-name" name="name" type="text" maxlength="40" placeholder="e.g. Drink water" autocomplete="off" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Daily target</span>
+              <input id="habit-target" name="target" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric" required>
+            </label>
+            <label class="field">
+              <span class="field-label">Step <em>per + click</em></span>
+              <input id="habit-step" name="step" type="number" min="1" max="100000" step="1" placeholder="1" inputmode="numeric">
+            </label>
+            <label class="field field--unit">
+              <span class="field-label">Unit <em>optional</em></span>
+              <input id="habit-unit" name="unit" type="text" maxlength="12" placeholder="pages, min…" autocomplete="off">
+            </label>
+          </div>
+
+          <fieldset class="color-field">
+            <legend class="field-label">Colour</legend>
+            <div class="color-row" id="habit-colors">
+              <label class="color-option" title="Lime">
+                <input class="sr-only" type="radio" name="habit-color" value="#a9b665" aria-label="Lime">
+                <span class="swatch" style="--swatch:#a9b665"></span>
+              </label>
+              <label class="color-option" title="Green">
+                <input class="sr-only" type="radio" name="habit-color" value="#89b482" aria-label="Green">
+                <span class="swatch" style="--swatch:#89b482"></span>
+              </label>
+              <label class="color-option" title="Teal">
+                <input class="sr-only" type="radio" name="habit-color" value="#7daea3" aria-label="Teal">
+                <span class="swatch" style="--swatch:#7daea3"></span>
+              </label>
+              <label class="color-option" title="Sky">
+                <input class="sr-only" type="radio" name="habit-color" value="#7aa2f7" aria-label="Sky" checked>
+                <span class="swatch" style="--swatch:#7aa2f7"></span>
+              </label>
+              <label class="color-option" title="Purple">
+                <input class="sr-only" type="radio" name="habit-color" value="#b48ead" aria-label="Purple">
+                <span class="swatch" style="--swatch:#b48ead"></span>
+              </label>
+              <label class="color-option" title="Rose">
+                <input class="sr-only" type="radio" name="habit-color" value="#d3869b" aria-label="Rose">
+                <span class="swatch" style="--swatch:#d3869b"></span>
+              </label>
+              <label class="color-option" title="Red">
+                <input class="sr-only" type="radio" name="habit-color" value="#ea6962" aria-label="Red">
+                <span class="swatch" style="--swatch:#ea6962"></span>
+              </label>
+              <label class="color-option" title="Orange">
+                <input class="sr-only" type="radio" name="habit-color" value="#e78a4e" aria-label="Orange">
+                <span class="swatch" style="--swatch:#e78a4e"></span>
+              </label>
+              <label class="color-option" title="Gold">
+                <input class="sr-only" type="radio" name="habit-color" value="#d8a657" aria-label="Gold">
+                <span class="swatch" style="--swatch:#d8a657"></span>
+              </label>
+              <label class="color-option" title="Sand">
+                <input class="sr-only" type="radio" name="habit-color" value="#d7c483" aria-label="Sand">
+                <span class="swatch" style="--swatch:#d7c483"></span>
+              </label>
+              <label class="color-custom" id="habit-color-custom-wrap" title="Custom colour">
+                <input type="color" id="habit-color-custom" value="#7aa2f7" aria-label="Custom colour">
+                <span>Custom</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <p id="habit-form-error" class="form-error" role="alert" hidden></p>
+
+          <footer class="dialog-foot">
+            <button type="button" class="btn" id="habit-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary"><span>Add habit</span><span aria-hidden="true">+</span></button>
+          </footer>
+        </form>
+      </section>
+
+      <section id="confirm-modal" class="dialog confirm-dialog modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" hidden>
+        <div class="confirm-body">
+          <p class="card-kicker"><span>confirm</span> / action</p>
+          <h2 id="confirm-title">Are you sure?</h2>
+          <p id="confirm-message" class="dialog-sub"></p>
         </div>
-      </fieldset>
+        <footer class="dialog-foot confirm-foot">
+          <button type="button" class="btn" id="confirm-cancel">cancel</button>
+          <button type="button" class="btn btn-danger" id="confirm-ok">confirm</button>
+        </footer>
+      </section>
 
-      <p id="habit-form-error" class="form-error" role="alert" hidden></p>
+      <section id="users-modal" class="dialog users-dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="users-title" hidden>
+        <header class="dialog-head">
+          <p class="card-kicker"><span>admin</span> / users</p>
+          <h2 id="users-title">Users</h2>
+          <p class="dialog-sub">Each account gets its own habits, history, to-dos and CSV folder under <code>/data/users/</code>.</p>
+        </header>
 
-      <footer class="dialog-foot">
-        <button type="button" class="btn" id="habit-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary"><span>Add habit</span><span aria-hidden="true">+</span></button>
-      </footer>
-    </form>
-  </dialog>
+        <div class="users-body">
+          <form id="user-form" class="user-form" novalidate>
+            <p class="users-section-title">Create a user</p>
+            <div class="form-grid user-grid">
+              <label class="field">
+                <span class="field-label">Username</span>
+                <input id="user-username" type="text" maxlength="24" placeholder="e.g. alex" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Display name <em>optional</em></span>
+                <input id="user-display" type="text" maxlength="40" placeholder="Alex" autocomplete="off">
+              </label>
+              <label class="field">
+                <span class="field-label">Password <em>min 8 chars</em></span>
+                <input id="user-password" type="password" maxlength="200" autocomplete="new-password" required>
+              </label>
+              <label class="field">
+                <span class="field-label">Role</span>
+                <select id="user-role" class="select">
+                  <option value="user">User</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </label>
+            </div>
+            <p id="user-form-error" class="form-error" role="alert" hidden></p>
+            <div class="user-form-actions">
+              <button type="submit" class="btn btn-primary" id="user-create-btn"><span>Create user</span><span aria-hidden="true">+</span></button>
+            </div>
+          </form>
 
-  <dialog id="confirm-dialog" class="dialog confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
-    <div class="confirm-body">
-      <p class="card-kicker"><span>confirm</span> / action</p>
-      <h2 id="confirm-title">Are you sure?</h2>
-      <p id="confirm-message" class="dialog-sub"></p>
+          <div class="users-list-wrap">
+            <p class="users-section-title">Existing users</p>
+            <ul id="users-list" class="users-list" aria-live="polite"></ul>
+            <p id="users-error" class="form-error" role="alert" hidden></p>
+          </div>
+        </div>
+
+        <footer class="dialog-foot">
+          <button type="button" class="btn" id="users-close">Close</button>
+        </footer>
+      </section>
+
     </div>
-    <footer class="dialog-foot confirm-foot">
-      <button type="button" class="btn" id="confirm-cancel">cancel</button>
-      <button type="button" class="btn btn-danger" id="confirm-ok">confirm</button>
-    </footer>
-  </dialog>
+  </div>
 </body>
 </html>

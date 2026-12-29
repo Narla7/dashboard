@@ -18,6 +18,9 @@
   let today = H.today(now);
   let state = null;
   let revision = null;
+  let currentUser = null;
+  let sessionGen = 0;
+  let authMode = 'login';
   let rangeDays = 30;
   let viewMonth = { year: today.getFullYear(), month: today.getMonth() };
   let lastChartWidth = 0;
@@ -27,6 +30,8 @@
   let dirty = false;
   let retryTimer = null;
   let intervalStarted = false;
+  let usersList = [];
+  let usersPendingDelete = null;
 
   function habitColor(h) {
     if (H.isColorToken(h.color)) return 'var(--habit-' + h.color.slice(1) + ')';
@@ -48,10 +53,15 @@
 
   function scheduleRetry() {
     if (retryTimer) return;
+    const gen = sessionGen;
     retryTimer = window.setTimeout(function () {
       retryTimer = null;
-      if (dirty) flush();
+      if (gen === sessionGen && dirty) flush();
     }, 2000);
+  }
+
+  function clearRetryTimer() {
+    if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = null; }
   }
 
   function persist() {
@@ -64,8 +74,9 @@
      the last known revision so a stale tab gets a 409 instead of overwriting newer data. */
   async function flush() {
     if (saving || !state) return;
+    const gen = sessionGen;
     saving = true;
-    while (dirty && state) {
+    while (dirty && state && gen === sessionGen) {
       dirty = false;
       const body = JSON.stringify({
         state: state,
@@ -81,17 +92,22 @@
           body: body
         });
       } catch (err) {
+        if (gen !== sessionGen) return;
         dirty = true;
         setSaveStatus('save failed — retrying', true);
         saving = false;
         scheduleRetry();
         return;
       }
+      if (gen !== sessionGen) return;
+
+      if (res.status === 401) { endSession('Session expired — sign in again.'); return; }
 
       if (res.status === 409) {
         // Another tab/device saved first. Adopt the server copy instead of clobbering it.
         try {
           const latest = await res.json();
+          if (gen !== sessionGen) return;
           if (latest && latest.state) {
             state = H.sanitizeState(latest.state);
             if (latest.settings) {
@@ -107,6 +123,7 @@
             return;
           }
         } catch (err) { /* fall through to retry */ }
+        if (gen !== sessionGen) return;
         dirty = true;
         setSaveStatus('save conflict — retrying', true);
         saving = false;
@@ -124,8 +141,10 @@
 
       try {
         const data = await res.json();
+        if (gen !== sessionGen) return;
         revision = data.revision;
       } catch (err) {
+        if (gen !== sessionGen) return;
         dirty = true;
         setSaveStatus('save failed — retrying', true);
         saving = false;
@@ -134,12 +153,14 @@
       }
       setSaveStatus('saved to server', false);
     }
+    if (gen !== sessionGen) return;
     saving = false;
     if (dirty) flush();
   }
 
   /* One-time import of data left in this browser by the old localStorage-only version.
-     Only runs on a brand-new /data store, and removes the old keys after CSV save succeeds. */
+     The server marks the first admin account on a brand-new/empty store with legacyImport;
+     old keys are removed after the CSV save succeeds. */
   function readLegacyBrowserData() {
     try {
       const raw = window.localStorage.getItem(LEGACY_KEYS.state);
@@ -169,7 +190,7 @@
   }
 
   async function migrateLegacyIfNeeded(data) {
-    if (!data.fresh) return data;
+    if (!data.legacyImport) return data;
     const legacy = readLegacyBrowserData();
     if (!legacy) return data;
     const nextState = legacy.state || H.sanitizeState(data.state);
@@ -392,54 +413,106 @@
     }).join('');
   }
 
-  /* ---------- in-page confirmation dialog ----------
-     Native window.confirm() can be silently suppressed by browsers (Chrome's
-     "prevent this page from creating additional dialogs" checkbox), which made
-     removing a habit look broken. This dialog always works and is themeable. */
+  /* ---------- custom in-page modal layer ----------
+     No window.confirm/alert/prompt and no native <dialog>: every overlay lives in
+     #modal-root, with our own backdrop, Esc handling, focus trap and focus return. */
+
+  let activeModal = null;
+  let modalReturnFocus = null;
+
+  function modalFocusable(panel) {
+    return Array.prototype.filter.call(
+      panel.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'),
+      function (el) { return el.getClientRects().length > 0; }
+    );
+  }
+
+  function openModal(id, returnFocus, focusEl) {
+    const root = $('modal-root');
+    if (!root || !$(id)) return;
+    const panels = root.querySelectorAll('.modal-panel');
+    for (let i = 0; i < panels.length; i++) panels[i].hidden = true;
+    const panel = $(id);
+    activeModal = id;
+    modalReturnFocus = returnFocus || document.activeElement;
+    root.hidden = false;
+    panel.hidden = false;
+    document.body.classList.add('modal-open');
+    const target = focusEl || modalFocusable(panel)[0] || panel;
+    if (target && target.focus) {
+      if (!/^(INPUT|BUTTON|SELECT|TEXTAREA|A)$/.test(target.tagName) && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  function closeModal() {
+    if (!activeModal) return;
+    const panel = $(activeModal);
+    if (panel) panel.hidden = true;
+    activeModal = null;
+    $('modal-root').hidden = true;
+    document.body.classList.remove('modal-open');
+    const target = modalReturnFocus;
+    modalReturnFocus = null;
+    if (target && document.contains(target) && !target.disabled) target.focus({ preventScroll: true });
+  }
+
+  function onModalKeydown(event) {
+    if (!activeModal) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (activeModal === 'confirm-modal') settleConfirm(false);
+      else closeModal();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const panel = $(activeModal);
+    const items = modalFocusable(panel);
+    if (!items.length) { event.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const current = document.activeElement;
+    if (event.shiftKey) {
+      if (current === first || !panel.contains(current)) { event.preventDefault(); last.focus(); }
+    } else if (current === last || !panel.contains(current)) {
+      event.preventDefault(); first.focus();
+    }
+  }
+
+  function initModalLayer() {
+    $('modal-backdrop').addEventListener('click', function () {
+      if (!activeModal) return;
+      if (activeModal === 'confirm-modal') settleConfirm(false);
+      else closeModal();
+    });
+    document.addEventListener('keydown', onModalKeydown);
+  }
+
+  /* ---------- confirmation modal ---------- */
 
   let confirmResolver = null;
 
-  function askConfirm(options) {
-    const dialog = $('confirm-dialog');
-    const okBtn = $('confirm-ok');
-    const cancelBtn = $('confirm-cancel');
+  function askConfirm(options, returnFocus) {
     $('confirm-title').textContent = options.title || 'Are you sure?';
     $('confirm-message').textContent = options.message || '';
-    okBtn.textContent = options.confirmLabel || 'confirm';
-    cancelBtn.textContent = options.cancelLabel || 'cancel';
+    $('confirm-ok').textContent = options.confirmLabel || 'confirm';
+    $('confirm-cancel').textContent = options.cancelLabel || 'cancel';
     return new Promise(function (resolve) {
       confirmResolver = resolve;
-      if (typeof dialog.showModal === 'function') dialog.showModal();
-      else dialog.setAttribute('open', '');
-      cancelBtn.focus();
+      openModal('confirm-modal', returnFocus, $('confirm-cancel'));
     });
   }
 
   function settleConfirm(value) {
-    const dialog = $('confirm-dialog');
     const resolve = confirmResolver;
     confirmResolver = null;
-    if (dialog.open) {
-      if (typeof dialog.close === 'function') dialog.close();
-      else dialog.removeAttribute('open');
-    }
+    if (activeModal === 'confirm-modal') closeModal();
     if (resolve) resolve(value);
   }
 
   function initConfirmDialog() {
-    const dialog = $('confirm-dialog');
     $('confirm-ok').addEventListener('click', function () { settleConfirm(true); });
     $('confirm-cancel').addEventListener('click', function () { settleConfirm(false); });
-    dialog.addEventListener('cancel', function (event) {
-      event.preventDefault(); // Esc resolves false through our own path
-      settleConfirm(false);
-    });
-    dialog.addEventListener('close', function () {
-      if (confirmResolver) { const resolve = confirmResolver; confirmResolver = null; resolve(false); }
-    });
-    dialog.addEventListener('click', function (event) {
-      if (event.target === dialog) settleConfirm(false);
-    });
   }
 
   async function onHabitClick(event) {
@@ -459,7 +532,7 @@
         message: 'Its logged history will be deleted too. Days that were perfect without it will be recalculated.',
         confirmLabel: 'remove habit',
         cancelLabel: 'keep it'
-      });
+      }, btn);
       if (!confirmed) return;
       if (state.habits.length <= 1 || !H.getHabit(state.habits, id)) return;
       state = H.removeHabit(state, id);
@@ -499,20 +572,15 @@
 
   function openHabitDialog() {
     if (!state) return;
-    const dialog = $('habit-dialog');
     const form = $('habit-form');
     form.reset(); // name/target/step/unit back to defaults, Sky swatch checked, custom colour reset
     hideHabitError();
     $('habit-color-custom-wrap').classList.remove('is-active');
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.setAttribute('open', '');
-    $('habit-name').focus();
+    openModal('habit-modal', $('add-habit'), $('habit-name'));
   }
 
   function closeHabitDialog() {
-    const dialog = $('habit-dialog');
-    if (typeof dialog.close === 'function') dialog.close();
-    else dialog.removeAttribute('open');
+    if (activeModal === 'habit-modal') closeModal();
   }
 
   function onHabitSubmit(event) {
@@ -540,7 +608,6 @@
   }
 
   function initHabitDialog() {
-    const dialog = $('habit-dialog');
     const form = $('habit-form');
 
     $('add-habit').addEventListener('click', openHabitDialog);
@@ -562,11 +629,6 @@
     const custom = $('habit-color-custom');
     custom.addEventListener('input', useCustomColor);
     custom.addEventListener('change', useCustomColor);
-
-    // Clicking the backdrop (the dialog element itself) closes it.
-    dialog.addEventListener('click', function (event) {
-      if (event.target === dialog) closeHabitDialog();
-    });
   }
 
   /* ---------- to-dos ---------- */
@@ -870,6 +932,336 @@
     restoreFocus(focusKey);
   }
 
+  /* ---------- auth / session ---------- */
+
+  function showAuthError(message) {
+    const el = $('auth-error');
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  function setAuthMode(next) {
+    authMode = next === 'setup' ? 'setup' : 'login';
+    const setup = authMode === 'setup';
+    $('auth-title').textContent = setup ? 'Create the admin account' : 'Sign in';
+    $('auth-sub').textContent = setup
+      ? 'First run on this server. This account becomes the admin and keeps all data in /data.'
+      : "Your habits, streaks and to-dos live in this server's CSV files.";
+    $('auth-display-field').hidden = !setup;
+    $('auth-confirm-field').hidden = !setup;
+    $('auth-password').setAttribute('autocomplete', setup ? 'new-password' : 'current-password');
+    $('auth-submit-label').textContent = setup ? 'Create admin account' : 'Sign in';
+    $('auth-foot').textContent = setup
+      ? 'You can create more users later from the Users panel.'
+      : 'Accounts are created by an admin after first-time setup.';
+  }
+
+  function resetSessionState() {
+    sessionGen++;
+    saving = false;
+    dirty = false;
+    clearRetryTimer();
+    state = null;
+    revision = null;
+    currentUser = null;
+    usersList = [];
+    usersPendingDelete = null;
+    if (activeModal) closeModal();
+    $('add-habit').disabled = true;
+  }
+
+  function endSession(message) {
+    resetSessionState();
+    theme = 'reckoner';
+    mode = 'dark';
+    applyTheme();
+    $('main').hidden = true;
+    document.querySelector('.skip').hidden = true;
+    $('auth-screen').hidden = false;
+    $('auth-form').reset();
+    setAuthMode('login');
+    $('auth-submit').disabled = false;
+    showAuthError(message || '');
+    $('auth-username').focus({ preventScroll: true });
+  }
+
+  async function fetchInitialState() {
+    const res = await fetch('/api/state', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!res.ok) {
+      const err = new Error('HTTP ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  }
+
+  async function loadDashboard(gen) {
+    try {
+      const initial = await fetchInitialState();
+      if (gen !== sessionGen) return;
+      const data = await migrateLegacyIfNeeded(initial);
+      if (gen !== sessionGen) return;
+      state = H.sanitizeState(data && data.state ? data.state : initial.state);
+      const settings = (data && data.settings) || initial.settings || {};
+      theme = validTheme(settings.theme, 'reckoner');
+      mode = validMode(settings.mode, 'dark');
+      revision = data && data.revision ? data.revision : initial.revision;
+      now = new Date();
+      today = H.today(now);
+      viewMonth = { year: today.getFullYear(), month: today.getMonth() };
+      applyTheme();
+      render();
+      $('add-habit').disabled = false;
+      setSaveStatus('saved to server', false);
+      if (!intervalStarted) {
+        intervalStarted = true;
+        window.setInterval(tick, 15000);
+      }
+    } catch (err) {
+      if (gen !== sessionGen) return;
+      if (err && err.status === 401) { endSession('Session expired — sign in again.'); return; }
+      setSaveStatus('cannot reach server — retrying', true);
+      window.setTimeout(function () { if (gen === sessionGen) loadDashboard(gen); }, 2000);
+    }
+  }
+
+  async function startSession(user) {
+    resetSessionState();
+    currentUser = user;
+    $('auth-screen').hidden = true;
+    $('auth-error').hidden = true;
+    document.querySelector('.skip').hidden = false;
+    $('main').hidden = false;
+    $('user-name').textContent = user.displayName || user.username;
+    const roleEl = $('user-role');
+    roleEl.textContent = user.role === 'admin' ? 'admin' : 'user';
+    roleEl.classList.toggle('is-admin', user.role === 'admin');
+    $('open-users').hidden = user.role !== 'admin';
+    $('habit-list').innerHTML = '<li class="empty">// loading data from server…</li>';
+    setSaveStatus('connecting…', false);
+    $('add-habit').disabled = true;
+    await loadDashboard(sessionGen);
+  }
+
+  async function checkAuth() {
+    try {
+      const res = await fetch('/api/auth', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data.user) { await startSession(data.user); return; }
+      $('main').hidden = true;
+      document.querySelector('.skip').hidden = true;
+      $('auth-screen').hidden = false;
+      setAuthMode(data.needsSetup ? 'setup' : 'login');
+      showAuthError('');
+      $('auth-submit').disabled = false;
+      $('auth-username').focus({ preventScroll: true });
+    } catch (err) {
+      $('main').hidden = true;
+      document.querySelector('.skip').hidden = true;
+      $('auth-screen').hidden = false;
+      setAuthMode('login');
+      $('auth-submit').disabled = true;
+      showAuthError('Cannot reach server — retrying…');
+      window.setTimeout(checkAuth, 2000);
+    }
+  }
+
+  async function onAuthSubmit(event) {
+    event.preventDefault();
+    showAuthError('');
+    const username = $('auth-username').value.trim().toLowerCase();
+    const password = $('auth-password').value;
+    if (!username) { showAuthError('Enter a username.'); $('auth-username').focus(); return; }
+    if (authMode === 'setup') {
+      if (password.length < 8) { showAuthError('Password must be at least 8 characters.'); $('auth-password').focus(); return; }
+      if (password !== $('auth-confirm').value) { showAuthError('Passwords do not match.'); $('auth-confirm').focus(); return; }
+    } else if (!password) {
+      showAuthError('Enter your password.');
+      $('auth-password').focus();
+      return;
+    }
+    const btn = $('auth-submit');
+    btn.disabled = true;
+    try {
+      const endpoint = authMode === 'setup' ? '/api/auth/setup' : '/api/auth/login';
+      const payload = authMode === 'setup'
+        ? { username: username, displayName: $('auth-display').value, password: password }
+        : { username: username, password: password };
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showAuthError(data.error || 'Something went wrong.');
+        btn.disabled = false;
+        return;
+      }
+      $('auth-form').reset();
+      btn.disabled = false;
+      await startSession(data.user);
+    } catch (err) {
+      showAuthError('Cannot reach server — try again.');
+      btn.disabled = false;
+    }
+  }
+
+  async function onLogoutClick() {
+    const btn = $('logout-btn');
+    btn.disabled = true;
+    try { await fetch('/api/auth/logout', { method: 'POST', headers: { Accept: 'application/json' } }); } catch (err) { /* clear locally anyway */ }
+    btn.disabled = false;
+    endSession('');
+  }
+
+  /* ---------- admin: users panel ---------- */
+
+  function showUserFormError(message) {
+    const el = $('user-form-error');
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  function showUsersError(message) {
+    const el = $('users-error');
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  function roleChip(role) {
+    return '<span class="role-chip' + (role === 'admin' ? ' is-admin' : '') + '">' + esc(role) + '</span>';
+  }
+
+  function renderUsersList() {
+    const list = $('users-list');
+    if (!usersList.length) {
+      list.innerHTML = '<li class="user-row"><span class="user-row-meta">// no users found</span></li>';
+      return;
+    }
+    const adminCount = usersList.filter(function (u) { return u.role === 'admin'; }).length;
+    list.innerHTML = usersList.map(function (u) {
+      const isSelf = currentUser && u.id === currentUser.id;
+      const created = u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+      const meta = '@' + esc(u.username) + ' · joined ' + esc(created) + (typeof u.habitCount === 'number' ? ' · ' + u.habitCount + ' habit' + (u.habitCount === 1 ? '' : 's') : '');
+      let actions;
+      if (isSelf) actions = '<span class="user-self-note">you</span>';
+      else if (u.role === 'admin' && adminCount <= 1) actions = '<span class="user-self-note" title="The last admin cannot be removed">last admin</span>';
+      else if (usersPendingDelete === u.id) {
+        actions = '<button class="btn btn-sm" type="button" data-user-action="cancel-delete">keep</button>' +
+          '<button class="btn btn-sm btn-danger" type="button" data-user-action="confirm-delete" data-user-id="' + esc(u.id) + '">remove forever</button>';
+      } else {
+        actions = '<button class="btn btn-sm btn-danger" type="button" data-user-action="ask-delete" data-user-id="' + esc(u.id) + '">remove</button>';
+      }
+      return '<li class="user-row">' +
+        '<div class="user-row-main">' +
+          '<div class="user-row-name">' + esc(u.displayName || u.username) + ' ' + roleChip(u.role) + '</div>' +
+          '<div class="user-row-meta">' + meta + '</div>' +
+        '</div>' +
+        '<div class="user-row-actions">' + actions + '</div>' +
+      '</li>';
+    }).join('');
+  }
+
+  async function loadUsers() {
+    showUsersError('');
+    $('users-list').innerHTML = '<li class="user-row"><span class="user-row-meta">// loading users…</span></li>';
+    try {
+      const res = await fetch('/api/users', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      const data = await res.json().catch(function () { return {}; });
+      if (res.status === 401) { endSession('Session expired — sign in again.'); return; }
+      if (!res.ok) throw new Error(data.error || 'Could not load users.');
+      usersList = Array.isArray(data.users) ? data.users : [];
+      usersPendingDelete = null;
+      renderUsersList();
+    } catch (err) {
+      usersList = [];
+      $('users-list').innerHTML = '';
+      showUsersError(err.message || 'Could not load users.');
+    }
+  }
+
+  function openUsersPanel() {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    $('user-form').reset();
+    showUserFormError('');
+    showUsersError('');
+    usersList = [];
+    usersPendingDelete = null;
+    openModal('users-modal', $('open-users'), $('user-username'));
+    loadUsers();
+  }
+
+  async function onUserSubmit(event) {
+    event.preventDefault();
+    showUserFormError('');
+    const btn = $('user-create-btn');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({
+          username: $('user-username').value.trim().toLowerCase(),
+          displayName: $('user-display').value,
+          password: $('user-password').value,
+          role: $('user-role').value
+        })
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (res.status === 401) { endSession('Session expired — sign in again.'); return; }
+      if (!res.ok) { showUserFormError(data.error || 'Could not create user.'); return; }
+      $('user-form').reset();
+      await loadUsers();
+      $('user-username').focus({ preventScroll: true });
+    } catch (err) {
+      showUserFormError('Cannot reach server — try again.');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteUser(id) {
+    showUsersError('');
+    try {
+      const res = await fetch('/api/users/' + encodeURIComponent(id), { method: 'DELETE', headers: { Accept: 'application/json' } });
+      const data = await res.json().catch(function () { return {}; });
+      if (res.status === 401) { endSession('Session expired — sign in again.'); return; }
+      if (!res.ok) { showUsersError(data.error || 'Could not remove user.'); return; }
+      usersPendingDelete = null;
+      await loadUsers();
+    } catch (err) {
+      showUsersError('Cannot reach server — try again.');
+    }
+  }
+
+  function onUsersListClick(event) {
+    const btn = event.target.closest('button[data-user-action]');
+    if (!btn) return;
+    const action = btn.dataset.userAction;
+    showUsersError('');
+    if (action === 'ask-delete') {
+      usersPendingDelete = btn.dataset.userId;
+      renderUsersList();
+      const confirmBtn = $('users-list').querySelector('[data-user-action="confirm-delete"]');
+      if (confirmBtn) confirmBtn.focus({ preventScroll: true });
+    } else if (action === 'cancel-delete') {
+      usersPendingDelete = null;
+      renderUsersList();
+    } else if (action === 'confirm-delete') {
+      deleteUser(btn.dataset.userId);
+    }
+  }
+
+  function initUsersPanel() {
+    $('open-users').addEventListener('click', openUsersPanel);
+    $('users-close').addEventListener('click', closeModal);
+    $('user-form').addEventListener('submit', onUserSubmit);
+    $('user-form').addEventListener('input', function () { if (!$('user-form-error').hidden) showUserFormError(''); });
+    $('users-list').addEventListener('click', onUsersListClick);
+  }
+
   function bindEvents() {
     $('habit-list').addEventListener('click', onHabitClick);
     $('todo-form').addEventListener('submit', onTodoSubmit);
@@ -888,8 +1280,14 @@
       modeButtons[i].addEventListener('click', function () { setMode(modeButtons[i].dataset.mode); });
     }
 
+    initModalLayer();
     initHabitDialog();
     initConfirmDialog();
+    initUsersPanel();
+
+    $('auth-form').addEventListener('submit', onAuthSubmit);
+    $('auth-form').addEventListener('input', function () { if (!$('auth-error').hidden) showAuthError(''); });
+    $('logout-btn').addEventListener('click', onLogoutClick);
 
     const rangeButtons = document.querySelectorAll('.seg button[data-range]');
     for (let i = 0; i < rangeButtons.length; i++) {
@@ -915,7 +1313,7 @@
         message: 'This restores the default five habits and clears all history and to-dos in the server CSV files. Your theme and mode stay as they are. This cannot be undone.',
         confirmLabel: 'reset everything',
         cancelLabel: 'keep data'
-      });
+      }, $('reset-all'));
       if (!confirmed) return;
       state = H.sanitizeState(null);
       rangeDays = 30;
@@ -935,44 +1333,11 @@
     }
   }
 
-  async function fetchInitialState() {
-    const res = await fetch('/api/state', { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res.json();
-  }
-
-  async function boot() {
-    try {
-      const initial = await fetchInitialState();
-      const data = await migrateLegacyIfNeeded(initial);
-      state = H.sanitizeState(data && data.state ? data.state : initial.state);
-      const settings = (data && data.settings) || initial.settings || {};
-      theme = validTheme(settings.theme, 'reckoner');
-      mode = validMode(settings.mode, 'dark');
-      revision = data && data.revision ? data.revision : initial.revision;
-      now = new Date();
-      today = H.today(now);
-      viewMonth = { year: today.getFullYear(), month: today.getMonth() };
-      applyTheme();
-      render();
-      $('add-habit').disabled = false;
-      setSaveStatus('saved to server', false);
-      if (!intervalStarted) {
-        intervalStarted = true;
-        window.setInterval(tick, 15000);
-      }
-    } catch (err) {
-      setSaveStatus('cannot reach server — retrying', true);
-      window.setTimeout(boot, 2000);
-    }
-  }
-
   function init() {
     updateClock();
-    $('habit-list').innerHTML = '<li class="empty">// loading data from server…</li>';
     setSaveStatus('connecting…', false);
     bindEvents();
-    boot();
+    checkAuth();
   }
 
   init();
