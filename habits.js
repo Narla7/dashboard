@@ -196,12 +196,11 @@
     return rows;
   }
 
-  function rangeStats(habits, log, days, endDate) {
+  function periodStats(habits, log, start, end) {
     const list = Array.isArray(habits) ? habits : [];
     const nH = list.length;
-    const end = dayOf(endDate || new Date());
-    const n = Math.max(1, Math.floor(days));
-    const start = addDays(end, -(n - 1));
+    const utcDay = function (d) { return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+    const n = Math.max(1, Math.round((utcDay(end) - utcDay(start)) / 86400000) + 1);
     const padStart = addDays(start, -6);
     const counts = [];
     for (let d = padStart; dateKey(d) <= dateKey(end); d = addDays(d, 1)) {
@@ -234,12 +233,38 @@
 
     return {
       days: n,
+      startKey: dateKey(start),
+      endKey: dateKey(end),
       totalDone: totalDone,
       possible: n * nH,
       rate: nH ? totalDone / (n * nH) : 0,
       perHabit: perHabit,
       series: series
     };
+  }
+
+  /* Rolling window helper retained for the old range-based chart/tests. */
+  function rangeStats(habits, log, days, endDate) {
+    const end = dayOf(endDate || new Date());
+    const n = Math.max(1, Math.floor(days));
+    const start = addDays(end, -(n - 1));
+    return periodStats(habits, log, start, end);
+  }
+
+  /* Consistency since the service started being used: every calendar day from start through
+     end (inclusive) counts as an opportunity, including missed days. */
+  function lifetimeStats(habits, log, start, endDate) {
+    const list = Array.isArray(habits) ? habits : [];
+    const end = dayOf(endDate || new Date());
+    let startDay = null;
+    if (typeof start === 'string') startDay = parseKey(start);
+    else if (start instanceof Date && !isNaN(start.getTime())) startDay = dayOf(start);
+    if (!startDay) {
+      const keys = Object.keys(log || {}).filter(function (k) { return !!parseKey(k); }).sort();
+      startDay = keys.length ? parseKey(keys[0]) : end;
+    }
+    if (startDay.getTime() > end.getTime()) startDay = end;
+    return periodStats(list, log, startDay, end);
   }
 
   function monthData(habits, log, year, month, refDate) {
@@ -451,6 +476,7 @@
     habitBestStreak: habitBestStreak,
     buildStreakRows: buildStreakRows,
     rangeStats: rangeStats,
+    lifetimeStats: lifetimeStats,
     monthData: monthData,
     addHabit: addHabit,
     removeHabit: removeHabit,

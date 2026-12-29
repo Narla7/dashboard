@@ -165,6 +165,55 @@ test('rangeStats includes custom habits in possible check-ins and averages', () 
   assert.ok(Math.abs(s.series[13].rolling - 17 / 42) < 1e-9);
 });
 
+test('lifetimeStats counts every day since tracking started, including missed days', () => {
+  const habits = defaultHabits();
+  const log = {
+    '2026-12-27': fullDay(),
+    '2026-12-28': fullDay(),
+    '2026-12-29': { reading: 1 }
+  };
+  const s = H.lifetimeStats(habits, log, '2026-12-25', NOW);
+  assert.equal(s.days, 5); // Dec 25..29 inclusive, even though the first log is Dec 27
+  assert.equal(s.startKey, '2026-12-25');
+  assert.equal(s.endKey, '2026-12-29');
+  assert.equal(s.possible, 25);
+  assert.equal(s.totalDone, 11);
+  assert.equal(s.rate, 11 / 25);
+  assert.equal(s.series.length, 5);
+  assert.equal(s.series[0].key, '2026-12-25');
+  assert.equal(s.series[0].ratio, 0);
+  assert.equal(s.series[1].ratio, 0);
+  assert.equal(s.series[2].ratio, 1);
+  assert.equal(s.series[4].ratio, 0.2);
+  assert.equal(s.perHabit.reading.doneDays, 3);
+  assert.equal(s.perHabit.studying.doneDays, 2);
+  assert.equal(s.perHabit.studying.frac, 2 / 5);
+});
+
+test('lifetimeStats accepts a Date, falls back to the earliest log, clamps future starts and handles one day', () => {
+  const habits = defaultHabits();
+  const log = { '2026-12-27': fullDay(), '2026-12-29': fullDay() };
+  const byDate = H.lifetimeStats(habits, log, new Date(2026, 11, 26, 15, 0), NOW);
+  assert.equal(byDate.days, 4); // Dec 26..29
+  assert.equal(byDate.startKey, '2026-12-26');
+  assert.equal(byDate.rate, 10 / 20);
+
+  const fallback = H.lifetimeStats(habits, log, undefined, NOW);
+  assert.equal(fallback.startKey, '2026-12-27');
+  assert.equal(fallback.days, 3);
+  assert.equal(H.lifetimeStats(habits, log, 'not-a-date', NOW).startKey, '2026-12-27');
+
+  const future = H.lifetimeStats(habits, log, '2027-01-05', NOW);
+  assert.equal(future.startKey, '2026-12-29');
+  assert.equal(future.days, 1);
+  assert.equal(future.rate, 1);
+
+  const empty = H.lifetimeStats(habits, {}, undefined, NOW);
+  assert.equal(empty.days, 1);
+  assert.equal(empty.rate, 0);
+  assert.equal(empty.series.length, 1);
+});
+
 test('monthData builds a Monday-first grid, marks today, and summarises to date', () => {
   const habits = defaultHabits();
   const almost = fullDay();

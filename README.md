@@ -144,6 +144,11 @@ node --test tests/                  # unit + server/CSV/auth integration tests
 - **Streaks** — a streak day is a day where every active habit hits target. Per-habit streaks
   appear on each row, and the live current/best streak snapshot is written to `streaks.csv`.
   Today doesn't break a streak until the day is over.
+- **All-time consistency** — instead of fixed 14/30/90-day ranges, the consistency stat, donut,
+  per-habit legend and daily completion chart cover every calendar day the service has been in
+  use: from the earlier of account creation and the earliest logged day through today,
+  inclusive. Missed days count in the denominator (owning the account counts, even with zero
+  check-ins); the chart still overlays a 7-day rolling average.
 - **To-dos** — one-off tasks that never affect streaks.
 - **Themes** — Reckoner (default), Catppuccin, Gruvbox, Everforest, Nord, and Mono (black &
   white minimal), each with dark and light variants; preferences live in each user's

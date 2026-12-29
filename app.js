@@ -21,7 +21,6 @@
   let currentUser = null;
   let sessionGen = 0;
   let authMode = 'login';
-  let rangeDays = 30;
   let viewMonth = { year: today.getFullYear(), month: today.getMonth() };
   let lastChartWidth = 0;
   let theme = 'reckoner';
@@ -41,6 +40,22 @@
 
   function validTheme(value, fallback) { return THEMES.indexOf(value) !== -1 ? value : fallback; }
   function validMode(value, fallback) { return MODES.indexOf(value) !== -1 ? value : fallback; }
+
+  /* Consistency covers every calendar day the service has been in use: from the day the
+     account was created (or the earliest logged day, whichever is earlier) through today. */
+  function trackingStartDate() {
+    let start = today;
+    if (currentUser && Number(currentUser.createdAt) > 0) {
+      const joined = H.today(new Date(Number(currentUser.createdAt)));
+      if (joined.getTime() < start.getTime()) start = joined;
+    }
+    const keys = Object.keys(state && state.log ? state.log : {}).filter(function (k) { return !!H.parseKey(k); }).sort();
+    if (keys.length) {
+      const first = H.parseKey(keys[0]);
+      if (first.getTime() < start.getTime()) start = first;
+    }
+    return start;
+  }
 
   /* ---------- server-side CSV persistence ---------- */
 
@@ -313,7 +328,7 @@
     const done = H.countDoneOn(list, state.log, key);
     const streak = H.overallStreak(list, state.log, today);
     const best = H.bestOverallStreak(list, state.log);
-    const month = H.rangeStats(list, state.log, 30, today);
+    const lifetime = H.lifetimeStats(list, state.log, trackingStartDate(), today);
     const pct = Math.round((done / n) * 100);
 
     const sparks = [];
@@ -351,9 +366,9 @@
         '<p class="stat-foot">personal record</p>' +
       '</div>' +
       '<div class="stat">' +
-        '<p class="stat-label"><span>04</span> 30-day rate</p>' +
-        '<div class="stat-top"><div class="stat-value">' + pctText(month.rate) + '</div></div>' +
-        '<p class="stat-foot"><b>' + month.totalDone + '</b> / ' + month.possible + ' check-ins kept</p>' +
+        '<p class="stat-label"><span>04</span> consistency</p>' +
+        '<div class="stat-top"><div class="stat-value">' + pctText(lifetime.rate) + '</div></div>' +
+        '<p class="stat-foot"><b>' + lifetime.totalDone + '</b> / ' + lifetime.possible + ' kept · ' + lifetime.days + ' ' + (lifetime.days === 1 ? 'day' : 'days') + '</p>' +
       '</div>';
   }
 
@@ -720,7 +735,7 @@
       return circle;
     }).join('');
 
-    const label = 'Overall completion over the last ' + stats.days + ' days is ' + pctText(stats.rate) + '. Share of kept check-ins by habit: ' + state.habits.map(function (h) {
+    const label = 'Overall completion across ' + stats.days + ' tracked ' + (stats.days === 1 ? 'day' : 'days') + ' is ' + pctText(stats.rate) + '. Share of kept check-ins by habit: ' + state.habits.map(function (h) {
       const share = stats.totalDone > 0 ? stats.perHabit[h.id].doneDays / stats.totalDone : 0;
       return h.name + ' ' + pctText(share);
     }).join(', ');
@@ -779,7 +794,7 @@
       const idx = n === 1 ? 0 : Math.round((k * (n - 1)) / (tickCount - 1));
       if (seen[idx]) continue;
       seen[idx] = true;
-      const anchor = k === 0 && idx === 0 ? 'start' : (idx === n - 1 ? 'end' : 'middle');
+      const anchor = n === 1 ? 'middle' : (k === 0 && idx === 0 ? 'start' : (idx === n - 1 ? 'end' : 'middle'));
       const label = stats.series[idx].date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
       xLabels += '<text class="tick" x="' + r1(x(idx)) + '" y="' + (Ht - 5) + '" text-anchor="' + anchor + '">' + esc(label) + '</text>';
     }
@@ -788,7 +803,7 @@
       ? '<text class="zero-note" x="' + r1(L + plotW / 2) + '" y="' + r1(T + plotH / 2 - 8) + '" text-anchor="middle">// no check-ins in this range yet</text>'
       : '';
 
-    const aria = 'Daily completion over the last ' + n + ' days: ' + pctText(stats.rate) + ' average, ' + stats.totalDone + ' check-ins kept.';
+    const aria = 'Daily completion across ' + n + ' tracked ' + (n === 1 ? 'day' : 'days') + ': ' + pctText(stats.rate) + ' consistency, ' + stats.totalDone + ' check-ins kept.';
 
     return '<svg viewBox="0 0 ' + W + ' ' + Ht + '" width="' + W + '" height="' + Ht + '" role="img" aria-label="' + esc(aria) + '">' +
       '<defs><linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">' +
@@ -806,24 +821,18 @@
     '</svg>';
   }
 
-  function syncRangeButtons() {
-    const buttons = document.querySelectorAll('.seg button[data-range]');
-    for (let i = 0; i < buttons.length; i++) {
-      buttons[i].setAttribute('aria-pressed', String(Number(buttons[i].dataset.range) === rangeDays));
-    }
-  }
-
   function renderInsights() {
-    syncRangeButtons();
     const list = state.habits;
-    const stats = H.rangeStats(list, state.log, rangeDays, today);
+    const stats = H.lifetimeStats(list, state.log, trackingStartDate(), today);
+    const daysLabel = stats.days + (stats.days === 1 ? ' day' : ' days');
+    $('insights-days').textContent = daysLabel;
 
     const legend = list.map(function (h) {
       const d = stats.perHabit[h.id];
       return '<li style="--habit:' + habitColor(h) + '">' +
         '<span class="legend-swatch" aria-hidden="true"></span>' +
         '<span class="legend-name">' + esc(h.name) + '</span>' +
-        '<span class="legend-count">' + d.doneDays + '/' + stats.days + 'd</span>' +
+        '<span class="legend-count" title="' + d.doneDays + ' of ' + stats.days + ' tracked days at target">' + d.doneDays + '/' + stats.days + '</span>' +
         '<span class="legend-pct">' + pctText(d.frac) + '</span>' +
       '</li>';
     }).join('');
@@ -831,13 +840,13 @@
     $('insights-body').innerHTML =
       '<div class="insight-top">' +
         '<div class="donut">' + buildDonut(stats) +
-          '<div class="donut-center"><b>' + pctText(stats.rate) + '</b><span>kept · ' + stats.days + 'd</span></div>' +
+          '<div class="donut-center"><b>' + pctText(stats.rate) + '</b><span>kept all time</span></div>' +
         '</div>' +
-        '<ul class="legend" aria-label="Completion by habit over the last ' + stats.days + ' days">' + legend + '</ul>' +
+        '<ul class="legend" aria-label="Completion by habit across ' + stats.days + ' tracked days">' + legend + '</ul>' +
       '</div>' +
       '<div class="trend">' +
         '<div class="trend-head">' +
-          '<span class="trend-title">Daily completion · last ' + stats.days + ' days</span>' +
+          '<span class="trend-title">Daily completion · ' + daysLabel + ' tracked</span>' +
           '<div class="trend-legend" aria-hidden="true"><span><i></i>daily</span><span><i class="avg"></i>7-day avg</span></div>' +
         '</div>' +
         '<div class="trend-chart" id="trend-chart"></div>' +
@@ -855,7 +864,7 @@
     const width = chart.clientWidth;
     if (!width || Math.abs(width - lastChartWidth) <= 1) return;
     lastChartWidth = width;
-    chart.innerHTML = buildTrendSvg(H.rangeStats(state.habits, state.log, rangeDays, today), width);
+    chart.innerHTML = buildTrendSvg(H.lifetimeStats(state.habits, state.log, trackingStartDate(), today), width);
   }
 
   /* ---------- calendar ---------- */
@@ -1289,15 +1298,6 @@
     $('auth-form').addEventListener('input', function () { if (!$('auth-error').hidden) showAuthError(''); });
     $('logout-btn').addEventListener('click', onLogoutClick);
 
-    const rangeButtons = document.querySelectorAll('.seg button[data-range]');
-    for (let i = 0; i < rangeButtons.length; i++) {
-      rangeButtons[i].addEventListener('click', function () {
-        if (!state) return;
-        rangeDays = Number(rangeButtons[i].dataset.range);
-        render();
-      });
-    }
-
     $('cal-prev').addEventListener('click', function () { shiftMonth(-1); });
     $('cal-next').addEventListener('click', function () { shiftMonth(1); });
     $('cal-today').addEventListener('click', function () {
@@ -1316,7 +1316,6 @@
       }, $('reset-all'));
       if (!confirmed) return;
       state = H.sanitizeState(null);
-      rangeDays = 30;
       viewMonth = { year: today.getFullYear(), month: today.getMonth() };
       persist();
       render();
