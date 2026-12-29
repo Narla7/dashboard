@@ -4,13 +4,16 @@
   const H = window.Habits;
   if (!H) return;
 
-  const HABITS = H.HABITS;
-  const BY_ID = H.BY_ID;
   const $ = function (id) { return document.getElementById(id); };
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   function esc(value) { return String(value).replace(/[&<>"']/g, function (c) { return ESC[c]; }); }
   function fmt(n) { return Number(n).toLocaleString('en-US'); }
   function pctText(ratio) { return Math.round(ratio * 100) + '%'; }
+
+  const THEMES = ['reckoner', 'catppuccin', 'gruvbox', 'everforest', 'nord', 'mono'];
+  const MODES = ['dark', 'light'];
+  const THEME_KEY = 'reckoner.theme';
+  const MODE_KEY = 'reckoner.mode';
 
   let now = new Date();
   let today = H.today(now);
@@ -19,6 +22,60 @@
   let rangeDays = 30;
   let viewMonth = { year: today.getFullYear(), month: today.getMonth() };
   let lastChartWidth = 0;
+  let theme = 'reckoner';
+  let mode = 'dark';
+
+  function habitColor(h) {
+    if (H.isColorToken(h.color)) return 'var(--habit-' + h.color.slice(1) + ')';
+    if (H.isHexColor(h.color)) return h.color.toLowerCase();
+    return 'var(--habit-1)';
+  }
+
+  /* ---------- preferences ---------- */
+
+  function readPref(key, fallback, allowed) {
+    try {
+      const saved = window.localStorage.getItem(key);
+      return allowed.indexOf(saved) !== -1 ? saved : fallback;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function savePref(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (err) { /* theme still applies this session */ }
+  }
+
+  function applyTheme() {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    root.setAttribute('data-mode', mode);
+    const select = $('theme-select');
+    if (select) select.value = theme;
+    const buttons = document.querySelectorAll('.mode-seg button');
+    for (let i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute('aria-pressed', String(buttons[i].dataset.mode === mode));
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      const bg = window.getComputedStyle(root).getPropertyValue('--bg').trim();
+      if (bg) meta.setAttribute('content', bg);
+    }
+  }
+
+  function setTheme(next) {
+    if (THEMES.indexOf(next) === -1) return;
+    theme = next;
+    savePref(THEME_KEY, theme);
+    applyTheme();
+  }
+
+  function setMode(next) {
+    if (MODES.indexOf(next) === -1) return;
+    mode = next;
+    savePref(MODE_KEY, mode);
+    applyTheme();
+  }
 
   /* ---------- storage ---------- */
 
@@ -84,8 +141,6 @@
   /* ---------- clock + date ---------- */
 
   function updateClock() {
-    $('clock-time').textContent = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    $('clock-date').textContent = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
     $('date-title').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   }
 
@@ -103,35 +158,48 @@
     render();
   }
 
+  /* ---------- copy tied to the habit count ---------- */
+
+  function renderCopy() {
+    const n = state.habits.length;
+    $('tagline').textContent = n === 1
+      ? '1 habit. Complete it to keep the streak alive.'
+      : n + ' habits. All ' + n + ' keep the streak alive.';
+    $('streak-rule-foot').textContent = n === 1 ? '1 habit = streak day' : 'all ' + n + ' = streak day';
+  }
+
   /* ---------- summary strip ---------- */
 
   function renderStats() {
+    const list = state.habits;
+    const n = list.length;
     const key = H.dateKey(today);
-    const done = H.countDoneOn(state.log, key);
-    const streak = H.overallStreak(state.log, today);
-    const best = H.bestOverallStreak(state.log);
-    const month = H.rangeStats(state.log, 30, today);
-    const pct = Math.round((done / HABITS.length) * 100);
+    const done = H.countDoneOn(list, state.log, key);
+    const streak = H.overallStreak(list, state.log, today);
+    const best = H.bestOverallStreak(list, state.log);
+    const month = H.rangeStats(list, state.log, 30, today);
+    const pct = Math.round((done / n) * 100);
 
     const sparks = [];
     for (let i = 13; i >= 0; i--) {
       const d = H.addDays(today, -i);
-      const c = H.countDoneOn(state.log, H.dateKey(d));
-      const h = Math.round(8 + (c / HABITS.length) * 92);
-      const cls = c === HABITS.length ? 'full' : (c > 0 ? 'part' : '');
-      sparks.push('<span class="' + cls + '" style="height:' + h + '%" title="' + H.dateKey(d) + ': ' + c + '/5"></span>');
+      const c = H.countDoneOn(list, state.log, H.dateKey(d));
+      const h = Math.round(8 + (c / n) * 92);
+      const cls = c === n ? 'full' : (c > 0 ? 'part' : '');
+      sparks.push('<span class="' + cls + '" style="height:' + h + '%" title="' + H.dateKey(d) + ': ' + c + '/' + n + '"></span>');
     }
 
-    let streakFoot = 'all five in a day starts it';
-    if (done === HABITS.length) streakFoot = 'all five in today · keep it alive';
+    let streakFoot;
+    if (done === n) streakFoot = 'all ' + n + ' in today · keep it alive';
     else if (streak > 0) streakFoot = 'today still open';
+    else streakFoot = n === 1 ? 'one complete day starts it' : 'all ' + n + ' in a day starts it';
 
     $('stats').innerHTML =
       '<div class="stat">' +
         '<p class="stat-label"><span>01</span> today</p>' +
-        '<div class="stat-top"><div class="stat-value">' + done + '<small>/ ' + HABITS.length + ' habits</small></div></div>' +
-        '<div class="bar" role="progressbar" aria-label="Today\'s habits complete" aria-valuemin="0" aria-valuemax="' + HABITS.length + '" aria-valuenow="' + done + '"><i style="width:' + pct + '%"></i></div>' +
-        '<p class="stat-foot">' + (done === HABITS.length ? '<b>clean sweep</b> — all five done' : '<b>' + (HABITS.length - done) + '</b> remaining today') + '</p>' +
+        '<div class="stat-top"><div class="stat-value">' + done + '<small>/ ' + n + ' ' + (n === 1 ? 'habit' : 'habits') + '</small></div></div>' +
+        '<div class="bar" role="progressbar" aria-label="Today\'s habits complete" aria-valuemin="0" aria-valuemax="' + n + '" aria-valuenow="' + done + '"><i style="width:' + pct + '%"></i></div>' +
+        '<p class="stat-foot">' + (done === n ? '<b>clean sweep</b> — all ' + n + ' done' : '<b>' + (n - done) + '</b> remaining today') + '</p>' +
       '</div>' +
       '<div class="stat">' +
         '<p class="stat-label"><span>02</span> current streak</p>' +
@@ -156,40 +224,49 @@
   /* ---------- today's habits ---------- */
 
   function renderHabits() {
+    const list = state.habits;
+    const n = list.length;
     const key = H.dateKey(today);
-    const doneCount = H.countDoneOn(state.log, key);
-    $('today-tag').textContent = doneCount + ' / ' + HABITS.length + ' done';
+    const doneCount = H.countDoneOn(list, state.log, key);
+    $('today-tag').textContent = doneCount + ' / ' + n + ' done';
 
-    $('habit-list').innerHTML = HABITS.map(function (h) {
-      const val = H.valueOn(state.log, key, h.id);
+    $('habit-list').innerHTML = list.map(function (h) {
+      const val = H.valueOn(list, state.log, key, h.id);
       const done = val >= h.target;
-      const streak = H.habitStreak(state.log, h.id, today);
+      const numeric = h.target > 1;
+      const streak = H.habitStreak(list, state.log, h.id, today);
       const pct = Math.round((val / h.target) * 100);
+      const id = esc(h.id);
+      const name = esc(h.name);
       const checkLabel = (done ? 'Mark ' + h.name + ' not done for today' : 'Mark ' + h.name + ' done for today');
+      const canDelete = n > 1;
+      const unitText = h.unit ? ' ' + esc(h.unit) : '';
 
       let stepper = '';
-      if (!h.binary) {
+      if (numeric) {
         stepper =
           '<div class="stepper">' +
-            '<button class="step-btn" type="button" data-action="dec" data-habit="' + h.id + '" data-focus="habit:' + h.id + ':dec" aria-label="Subtract ' + h.step + ' ' + h.unit + ' from ' + h.name + '"' + (val <= 0 ? ' disabled' : '') + '>&minus;</button>' +
-            '<span class="habit-value"><b>' + fmt(val) + '</b> / ' + fmt(h.target) + ' ' + esc(h.unit) + '</span>' +
-            '<button class="step-btn" type="button" data-action="inc" data-habit="' + h.id + '" data-focus="habit:' + h.id + ':inc" aria-label="Add ' + h.step + ' ' + h.unit + ' to ' + h.name + '"' + (val >= h.target ? ' disabled' : '') + '>+</button>' +
+            '<button class="step-btn" type="button" data-action="dec" data-habit="' + id + '" data-focus="habit:' + id + ':dec" aria-label="Subtract ' + h.step + (h.unit ? ' ' + esc(h.unit) : '') + ' from ' + name + '"' + (val <= 0 ? ' disabled' : '') + '>&minus;</button>' +
+            '<span class="habit-value"><b>' + fmt(val) + '</b> / ' + fmt(h.target) + unitText + '</span>' +
+            '<button class="step-btn" type="button" data-action="inc" data-habit="' + id + '" data-focus="habit:' + id + ':inc" aria-label="Add ' + h.step + (h.unit ? ' ' + esc(h.unit) : '') + ' to ' + name + '"' + (val >= h.target ? ' disabled' : '') + '>+</button>' +
           '</div>';
       }
 
-      const progress = h.binary ? '' :
-        '<div class="habit-progress" role="progressbar" aria-label="' + esc(h.name) + ' progress today" aria-valuemin="0" aria-valuemax="' + h.target + '" aria-valuenow="' + val + '" aria-valuetext="' + fmt(val) + ' of ' + fmt(h.target) + ' ' + esc(h.unit) + '"><i style="width:' + pct + '%"></i></div>';
+      const progress = numeric
+        ? '<div class="habit-progress" role="progressbar" aria-label="' + name + ' progress today" aria-valuemin="0" aria-valuemax="' + h.target + '" aria-valuenow="' + val + '" aria-valuetext="' + fmt(val) + ' of ' + fmt(h.target) + unitText + '"><i style="width:' + pct + '%"></i></div>'
+        : '';
 
       return (
-        '<li class="habit' + (done ? ' is-done' : '') + '" style="--habit:' + h.color + '">' +
-          '<button class="check" type="button" data-action="toggle" data-habit="' + h.id + '" data-focus="habit:' + h.id + ':toggle" aria-pressed="' + done + '" aria-label="' + esc(checkLabel) + '">' +
+        '<li class="habit' + (done ? ' is-done' : '') + '" style="--habit:' + habitColor(h) + '">' +
+          '<button class="check" type="button" data-action="toggle" data-habit="' + id + '" data-focus="habit:' + id + ':toggle" aria-pressed="' + done + '" aria-label="' + esc(checkLabel) + '">' +
             '<svg aria-hidden="true"><use href="#i-check"/></svg>' +
           '</button>' +
           '<div class="habit-main">' +
             '<div class="habit-line">' +
               '<span class="habit-swatch" aria-hidden="true"></span>' +
-              '<span class="habit-name">' + esc(h.name) + '</span>' +
+              '<span class="habit-name">' + name + '</span>' +
               '<span class="habit-streak' + (streak > 0 ? ' is-hot' : '') + '" title="Consecutive days at target">' + streak + 'd streak</span>' +
+              '<button class="habit-del" type="button" data-action="delete" data-habit="' + id + '" data-focus="habit:' + id + ':delete" aria-label="Remove habit: ' + name + '" title="' + (canDelete ? 'Remove habit' : 'At least one habit is required') + '"' + (canDelete ? '' : ' disabled') + '>&times;</button>' +
             '</div>' +
             '<div class="habit-meta">' + esc(h.note) + '</div>' +
             progress +
@@ -203,18 +280,116 @@
   function onHabitClick(event) {
     const btn = event.target.closest('button[data-action]');
     if (!btn) return;
-    const h = BY_ID[btn.dataset.habit];
-    if (!h) return;
+    const habit = H.getHabit(state.habits, btn.dataset.habit);
+    if (!habit) return;
+    const action = btn.dataset.action;
+
+    if (action === 'delete') {
+      if (state.habits.length <= 1) return;
+      if (!window.confirm('Remove "' + habit.name + '"? Its logged history will be deleted too.')) return;
+      state = H.removeHabit(state, habit.id);
+      persist();
+      render();
+      const first = $('habit-list').querySelector('.habit .check');
+      if (first) first.focus({ preventScroll: true });
+      return;
+    }
+
     const key = H.dateKey(today);
-    const cur = H.valueOn(state.log, key, h.id);
+    const cur = H.valueOn(state.habits, state.log, key, habit.id);
     let next = cur;
-    if (btn.dataset.action === 'toggle') next = cur >= h.target ? 0 : h.target;
-    else if (btn.dataset.action === 'inc') next = Math.min(h.target, cur + h.step);
-    else if (btn.dataset.action === 'dec') next = Math.max(0, cur - h.step);
+    if (action === 'toggle') next = cur >= habit.target ? 0 : habit.target;
+    else if (action === 'inc') next = Math.min(habit.target, cur + habit.step);
+    else if (action === 'dec') next = Math.max(0, cur - habit.step);
+    else return;
     if (next === cur) return;
-    state = H.withHabitValue(state, key, h.id, next);
+    state = H.withHabitValue(state, key, habit.id, next);
     persist();
     render();
+  }
+
+  /* ---------- add habit dialog ---------- */
+
+  function showHabitError(message) {
+    const el = $('habit-form-error');
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  function hideHabitError() {
+    const el = $('habit-form-error');
+    el.hidden = true;
+    el.textContent = '';
+  }
+
+  function openHabitDialog() {
+    const dialog = $('habit-dialog');
+    const form = $('habit-form');
+    form.reset(); // name/target/step/unit back to defaults, Sky swatch checked, custom colour reset
+    hideHabitError();
+    $('habit-color-custom-wrap').classList.remove('is-active');
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    $('habit-name').focus();
+  }
+
+  function closeHabitDialog() {
+    const dialog = $('habit-dialog');
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+  }
+
+  function onHabitSubmit(event) {
+    event.preventDefault();
+    const form = $('habit-form');
+    const checked = form.querySelector('input[name="habit-color"]:checked');
+    const color = checked ? checked.value : $('habit-color-custom').value;
+    const result = H.addHabit(state, {
+      name: $('habit-name').value,
+      target: $('habit-target').value,
+      step: $('habit-step').value,
+      unit: $('habit-unit').value,
+      color: color
+    });
+    if (result.error) {
+      showHabitError(result.error);
+      return;
+    }
+    state = result.state;
+    hideHabitError();
+    persist();
+    closeHabitDialog();
+    render();
+  }
+
+  function initHabitDialog() {
+    const dialog = $('habit-dialog');
+    const form = $('habit-form');
+
+    $('add-habit').addEventListener('click', openHabitDialog);
+    $('habit-cancel').addEventListener('click', closeHabitDialog);
+    form.addEventListener('submit', onHabitSubmit);
+    form.addEventListener('input', function () { if (!$('habit-form-error').hidden) hideHabitError(); });
+
+    const radios = form.querySelectorAll('input[name="habit-color"]');
+    for (let i = 0; i < radios.length; i++) {
+      radios[i].addEventListener('change', function () {
+        if (radios[i].checked) $('habit-color-custom-wrap').classList.remove('is-active');
+      });
+    }
+    function useCustomColor() {
+      for (let i = 0; i < radios.length; i++) radios[i].checked = false;
+      $('habit-color-custom-wrap').classList.add('is-active');
+      hideHabitError();
+    }
+    const custom = $('habit-color-custom');
+    custom.addEventListener('input', useCustomColor);
+    custom.addEventListener('change', useCustomColor);
+
+    // Clicking the backdrop (the dialog element itself) closes it.
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog) closeHabitDialog();
+    });
   }
 
   /* ---------- to-dos ---------- */
@@ -292,26 +467,26 @@
     // The ring shows the overall kept rate (segments sum to stats.rate), split by
     // each habit's share of kept check-ins. Per-habit rates live in the legend.
     let offset = 0;
-    const segments = HABITS.map(function (h) {
+    const segments = state.habits.map(function (h) {
       const share = stats.totalDone > 0 ? stats.perHabit[h.id].doneDays / stats.totalDone : 0;
       if (share <= 0) return '';
       const seg = share * 100;
       const gap = seg >= 99.9 ? 0 : (seg > 2.5 ? 1.1 : 0);
       const dash = Math.max(0.01, seg - gap);
-      const circle = '<circle cx="82" cy="82" r="60" fill="none" stroke="' + h.color + '" stroke-width="14" pathLength="100" stroke-dasharray="' +
+      const circle = '<circle class="donut-seg" style="--habit:' + habitColor(h) + '" cx="82" cy="82" r="60" pathLength="100" stroke-dasharray="' +
         dash.toFixed(2) + ' ' + (100 - dash).toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 82 82)"></circle>';
       offset += seg;
       return circle;
     }).join('');
 
-    const label = 'Overall completion over the last ' + stats.days + ' days is ' + pctText(stats.rate) + '. Share of kept check-ins by habit: ' + HABITS.map(function (h) {
+    const label = 'Overall completion over the last ' + stats.days + ' days is ' + pctText(stats.rate) + '. Share of kept check-ins by habit: ' + state.habits.map(function (h) {
       const share = stats.totalDone > 0 ? stats.perHabit[h.id].doneDays / stats.totalDone : 0;
       return h.name + ' ' + pctText(share);
     }).join(', ');
     return '<svg viewBox="0 0 164 164" role="img" aria-label="' + esc(label) + '">' +
-      '<circle cx="82" cy="82" r="60" fill="none" stroke="#292824" stroke-width="14"></circle>' +
+      '<circle class="donut-track" cx="82" cy="82" r="60"></circle>' +
       segments +
-      '<circle cx="82" cy="82" r="50" fill="none" stroke="#292824" stroke-width="1" opacity=".6"></circle>' +
+      '<circle class="donut-inner" cx="82" cy="82" r="50"></circle>' +
     '</svg>';
   }
 
@@ -344,7 +519,7 @@
     const rollPath = 'M ' + rollPts.join(' L ');
 
     const last = stats.series[n - 1];
-    const lastDot = '<circle cx="' + r1(x(n - 1)) + '" cy="' + r1(y(last.ratio)) + '" r="3.5" fill="#a9b665" stroke="#191a17" stroke-width="2"></circle>';
+    const lastDot = '<circle class="last-dot" cx="' + r1(x(n - 1)) + '" cy="' + r1(y(last.ratio)) + '" r="3.5"></circle>';
 
     const band = n > 1 ? plotW / (n - 1) : plotW;
     const hits = stats.series.map(function (p, i) {
@@ -352,7 +527,7 @@
       const rx = Math.max(L, cx - band / 2);
       const rw = Math.min(W - R, cx + band / 2) - rx;
       const dateLabel = p.date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
-      const tip = dateLabel + ' · ' + p.done + '/5 habits · ' + pctText(p.ratio) + ' · 7d avg ' + pctText(p.rolling);
+      const tip = dateLabel + ' · ' + p.done + '/' + state.habits.length + ' habits · ' + pctText(p.ratio) + ' · 7d avg ' + pctText(p.rolling);
       return '<rect class="hit" x="' + r1(rx) + '" y="' + T + '" width="' + r1(Math.max(1, rw)) + '" height="' + plotH + '"><title>' + esc(tip) + '</title></rect>';
     }).join('');
 
@@ -369,20 +544,20 @@
     }
 
     const zeroNote = stats.totalDone === 0
-      ? '<text x="' + r1(L + plotW / 2) + '" y="' + r1(T + plotH / 2 - 8) + '" text-anchor="middle" font-size="10">// no check-ins in this range yet</text>'
+      ? '<text class="zero-note" x="' + r1(L + plotW / 2) + '" y="' + r1(T + plotH / 2 - 8) + '" text-anchor="middle">// no check-ins in this range yet</text>'
       : '';
 
     const aria = 'Daily completion over the last ' + n + ' days: ' + pctText(stats.rate) + ' average, ' + stats.totalDone + ' check-ins kept.';
 
     return '<svg viewBox="0 0 ' + W + ' ' + Ht + '" width="' + W + '" height="' + Ht + '" role="img" aria-label="' + esc(aria) + '">' +
       '<defs><linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">' +
-        '<stop offset="0%" stop-color="#a9b665" stop-opacity=".34"></stop>' +
-        '<stop offset="100%" stop-color="#a9b665" stop-opacity="0"></stop>' +
+        '<stop offset="0%" class="trend-stop-a"></stop>' +
+        '<stop offset="100%" class="trend-stop-b"></stop>' +
       '</linearGradient></defs>' +
       grid +
-      '<path d="' + areaPath + '" fill="url(#trend-fill)"></path>' +
-      '<path d="' + linePath + '" fill="none" stroke="#a9b665" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"></path>' +
-      '<path d="' + rollPath + '" fill="none" stroke="#d7c483" stroke-width="1.3" stroke-dasharray="4 4" stroke-linejoin="round" opacity=".9"></path>' +
+      '<path class="area" d="' + areaPath + '"></path>' +
+      '<path class="line" d="' + linePath + '"></path>' +
+      '<path class="avg-line" d="' + rollPath + '"></path>' +
       lastDot +
       hits +
       xLabels +
@@ -391,7 +566,7 @@
   }
 
   function syncRangeButtons() {
-    const buttons = document.querySelectorAll('.seg button');
+    const buttons = document.querySelectorAll('.seg button[data-range]');
     for (let i = 0; i < buttons.length; i++) {
       buttons[i].setAttribute('aria-pressed', String(Number(buttons[i].dataset.range) === rangeDays));
     }
@@ -399,11 +574,12 @@
 
   function renderInsights() {
     syncRangeButtons();
-    const stats = H.rangeStats(state.log, rangeDays, today);
+    const list = state.habits;
+    const stats = H.rangeStats(list, state.log, rangeDays, today);
 
-    const legend = HABITS.map(function (h) {
+    const legend = list.map(function (h) {
       const d = stats.perHabit[h.id];
-      return '<li style="--habit:' + h.color + '">' +
+      return '<li style="--habit:' + habitColor(h) + '">' +
         '<span class="legend-swatch" aria-hidden="true"></span>' +
         '<span class="legend-name">' + esc(h.name) + '</span>' +
         '<span class="legend-count">' + d.doneDays + '/' + stats.days + 'd</span>' +
@@ -437,13 +613,15 @@
     const width = chart.clientWidth;
     if (!width || Math.abs(width - lastChartWidth) <= 1) return;
     lastChartWidth = width;
-    chart.innerHTML = buildTrendSvg(H.rangeStats(state.log, rangeDays, today), width);
+    chart.innerHTML = buildTrendSvg(H.rangeStats(state.habits, state.log, rangeDays, today), width);
   }
 
   /* ---------- calendar ---------- */
 
   function renderCalendar() {
-    const m = H.monthData(state.log, viewMonth.year, viewMonth.month, today);
+    const list = state.habits;
+    const n = list.length;
+    const m = H.monthData(list, state.log, viewMonth.year, viewMonth.month, today);
     const monthStart = new Date(viewMonth.year, viewMonth.month, 1, 12);
     const monthLabel = monthStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const weekdays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -460,25 +638,27 @@
       if (c.isToday) cls.push('is-today');
       if (c.isFuture) cls.push('is-future');
       if (c.perfect) cls.push('is-perfect');
-      const dots = HABITS.map(function (h) {
+      const dots = list.map(function (h) {
         return c.doneIds.indexOf(h.id) !== -1
-          ? '<span class="cal-dot on" style="--habit:' + h.color + '"></span>'
+          ? '<span class="cal-dot on" style="--habit:' + habitColor(h) + '"></span>'
           : '<span class="cal-dot"></span>';
       }).join('');
       const dateLabel = new Date(viewMonth.year, viewMonth.month, c.day, 12)
         .toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-      const label = dateLabel + (c.isToday ? ' (today)' : '') + ': ' + c.doneIds.length + ' of ' + HABITS.length + ' habits done' + (c.perfect ? ', perfect day' : '');
+      const label = dateLabel + (c.isToday ? ' (today)' : '') + ': ' + c.doneIds.length + ' of ' + n + ' habits done' + (c.perfect ? ', perfect day' : '');
       return '<div class="' + cls.join(' ') + '" role="group" aria-label="' + esc(label) + '">' +
         '<span class="cal-day">' + c.day + '</span>' +
         '<span class="cal-dots" aria-hidden="true">' + dots + '</span>' +
       '</div>';
     }).join('');
 
-    const legend = HABITS.map(function (h) {
-      return '<span style="--habit:' + h.color + '"><i aria-hidden="true"></i>' + esc(h.name) + '</span>';
+    const legend = list.map(function (h) {
+      return '<span style="--habit:' + habitColor(h) + '"><i aria-hidden="true"></i>' + esc(h.name) + '</span>';
     }).join('');
 
-    $('calendar-body').innerHTML =
+    const body = $('calendar-body');
+    body.className = 'calendar-body' + (n > 5 ? ' is-many' : '');
+    body.innerHTML =
       '<div class="cal-top"><span class="cal-month">' + monthLabel + '</span>' + summary + '</div>' +
       '<div class="cal-weekdays" aria-hidden="true">' + weekdays.map(function (d) { return '<span>' + d + '</span>'; }).join('') + '</div>' +
       '<div class="cal-grid" role="group" aria-label="' + monthLabel + ' habit calendar">' + cells + '</div>' +
@@ -499,6 +679,7 @@
   function render() {
     const focusKey = captureFocus();
     updateClock();
+    renderCopy();
     renderStats();
     renderHabits();
     renderTodos();
@@ -510,6 +691,9 @@
 
   function init() {
     state = loadState();
+    theme = readPref(THEME_KEY, 'reckoner', THEMES);
+    mode = readPref(MODE_KEY, 'dark', MODES);
+    applyTheme();
     persist();
 
     $('habit-list').addEventListener('click', onHabitClick);
@@ -522,7 +706,15 @@
       render();
     });
 
-    const rangeButtons = document.querySelectorAll('.seg button');
+    $('theme-select').addEventListener('change', function (event) { setTheme(event.target.value); });
+    const modeButtons = document.querySelectorAll('.mode-seg button');
+    for (let i = 0; i < modeButtons.length; i++) {
+      modeButtons[i].addEventListener('click', function () { setMode(modeButtons[i].dataset.mode); });
+    }
+
+    initHabitDialog();
+
+    const rangeButtons = document.querySelectorAll('.seg button[data-range]');
     for (let i = 0; i < rangeButtons.length; i++) {
       rangeButtons[i].addEventListener('click', function () {
         rangeDays = Number(rangeButtons[i].dataset.range);
@@ -538,7 +730,7 @@
     });
 
     $('reset-all').addEventListener('click', function () {
-      if (!window.confirm('Reset all habits, history, and to-dos? This cannot be undone.')) return;
+      if (!window.confirm('Reset all habits, history, and to-dos? This restores the default five and cannot be undone.')) return;
       state = H.sanitizeState(null);
       rangeDays = 30;
       viewMonth = { year: today.getFullYear(), month: today.getMonth() };

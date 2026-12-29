@@ -6,19 +6,32 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const HABITS = Object.freeze([
-    Object.freeze({ id: 'reading', name: 'Reading', note: 'daily check', target: 1, step: 1, unit: '', color: '#a9b665', binary: true }),
-    Object.freeze({ id: 'journalling', name: 'Journalling', note: 'writing · daily check', target: 1, step: 1, unit: '', color: '#d7c483', binary: true }),
-    Object.freeze({ id: 'skipping', name: 'Skipping', note: 'jump rope · 1,000 reps', target: 1000, step: 100, unit: 'skips', color: '#7daea3', binary: false }),
-    Object.freeze({ id: 'assignments', name: 'Assignments', note: 'deep work · 2 hrs', target: 120, step: 30, unit: 'min', color: '#e78a4e', binary: false }),
-    Object.freeze({ id: 'studying', name: 'Studying', note: 'focused study · 2 hrs', target: 120, step: 30, unit: 'min', color: '#d3869b', binary: false })
-  ]);
-
-  const BY_ID = Object.fromEntries(HABITS.map(function (h) { return [h.id, h]; }));
-  const STORAGE_KEY = 'reckoner.habits.v1';
+  const MAX_HABITS = 16;
+  const MAX_HABIT_NAME = 40;
+  const MAX_UNIT_LEN = 12;
+  const MAX_NOTE_LEN = 80;
+  const MAX_TARGET = 100000;
   const MAX_TODOS = 200;
   const MAX_TODO_LEN = 160;
+  const STORAGE_KEY = 'reckoner.habits.v1';
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const HABIT_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+  const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+  const TOKEN_RE = /^h[1-5]$/;
+
+  /* The starting five. Their colours are theme tokens (h1..h5) so they adapt to
+     every theme; habits added by the user store a fixed #rrggbb colour. */
+  const DEFAULT_HABITS = Object.freeze([
+    Object.freeze({ id: 'reading', name: 'Reading', note: 'daily check', target: 1, step: 1, unit: '', color: 'h1' }),
+    Object.freeze({ id: 'journalling', name: 'Journalling', note: 'writing · daily check', target: 1, step: 1, unit: '', color: 'h2' }),
+    Object.freeze({ id: 'skipping', name: 'Skipping', note: 'jump rope · 1,000 reps', target: 1000, step: 100, unit: 'skips', color: 'h3' }),
+    Object.freeze({ id: 'assignments', name: 'Assignments', note: 'deep work · 2 hrs', target: 120, step: 30, unit: 'min', color: 'h4' }),
+    Object.freeze({ id: 'studying', name: 'Studying', note: 'focused study · 2 hrs', target: 120, step: 30, unit: 'min', color: 'h5' })
+  ]);
+
+  function defaultHabits() {
+    return DEFAULT_HABITS.map(function (h) { return Object.assign({}, h); });
+  }
 
   function pad2(n) { return String(n).padStart(2, '0'); }
 
@@ -46,8 +59,29 @@
     return new Date(date.getFullYear(), date.getMonth(), date.getDate() + n, 12);
   }
 
-  function valueOn(log, key, id) {
-    const h = BY_ID[id];
+  function isColorToken(color) { return typeof color === 'string' && TOKEN_RE.test(color); }
+  function isHexColor(color) { return typeof color === 'string' && HEX_RE.test(color); }
+  function normalizeColor(color) {
+    if (isColorToken(color)) return color;
+    if (isHexColor(color)) return color.toLowerCase();
+    return null;
+  }
+
+  function getHabit(habits, id) {
+    if (!Array.isArray(habits)) return null;
+    for (let i = 0; i < habits.length; i++) if (habits[i] && habits[i].id === id) return habits[i];
+    return null;
+  }
+
+  function autoNote(target, unit) {
+    const u = typeof unit === 'string' ? unit.trim() : '';
+    if (target <= 1) return u ? '1 ' + u + ' / day' : 'daily check';
+    const t = Number(target).toLocaleString('en-US');
+    return u ? t + ' ' + u + ' / day' : t + ' / day';
+  }
+
+  function valueOn(habits, log, key, id) {
+    const h = getHabit(habits, id);
     if (!h) return 0;
     const entry = log && log[key];
     const v = entry ? Number(entry[id]) : 0;
@@ -55,21 +89,24 @@
     return Math.min(h.target, v);
   }
 
-  function isDoneOn(log, key, id) {
-    const h = BY_ID[id];
-    return !!h && valueOn(log, key, id) >= h.target;
+  function isDoneOn(habits, log, key, id) {
+    const h = getHabit(habits, id);
+    return !!h && valueOn(habits, log, key, id) >= h.target;
   }
 
-  function doneIdsOn(log, key) {
-    return HABITS.filter(function (h) { return isDoneOn(log, key, h.id); }).map(function (h) { return h.id; });
+  function doneIdsOn(habits, log, key) {
+    if (!Array.isArray(habits)) return [];
+    return habits.filter(function (h) { return isDoneOn(habits, log, key, h.id); }).map(function (h) { return h.id; });
   }
 
-  function countDoneOn(log, key) { return doneIdsOn(log, key).length; }
+  function countDoneOn(habits, log, key) { return doneIdsOn(habits, log, key).length; }
 
-  function allDoneOn(log, key) { return countDoneOn(log, key) === HABITS.length; }
+  function allDoneOn(habits, log, key) {
+    return Array.isArray(habits) && habits.length > 0 && countDoneOn(habits, log, key) === habits.length;
+  }
 
   function withHabitValue(state, key, id, nextValue) {
-    const h = BY_ID[id];
+    const h = getHabit(state.habits, id);
     if (!h || !parseKey(key)) return state;
     const n = Number(nextValue);
     const value = Number.isFinite(n) ? Math.max(0, Math.min(h.target, Math.round(n))) : 0;
@@ -95,17 +132,17 @@
     return n;
   }
 
-  function habitStreak(log, id, fromDate) {
-    return streakBack(log, function (k) { return isDoneOn(log, k, id); }, fromDate);
+  function habitStreak(habits, log, id, fromDate) {
+    return streakBack(log, function (k) { return isDoneOn(habits, log, k, id); }, fromDate);
   }
 
-  function overallStreak(log, fromDate) {
-    return streakBack(log, function (k) { return allDoneOn(log, k); }, fromDate);
+  function overallStreak(habits, log, fromDate) {
+    return streakBack(log, function (k) { return allDoneOn(habits, log, k); }, fromDate);
   }
 
-  function bestOverallStreak(log) {
+  function bestOverallStreak(habits, log) {
     const complete = Object.keys(log || {})
-      .filter(function (k) { return parseKey(k) && allDoneOn(log, k); })
+      .filter(function (k) { return parseKey(k) && allDoneOn(habits, log, k); })
       .sort();
     let best = 0;
     let run = 0;
@@ -119,25 +156,27 @@
     return best;
   }
 
-  function rangeStats(log, days, endDate) {
+  function rangeStats(habits, log, days, endDate) {
+    const list = Array.isArray(habits) ? habits : [];
+    const nH = list.length;
     const end = dayOf(endDate || new Date());
     const n = Math.max(1, Math.floor(days));
     const start = addDays(end, -(n - 1));
     const padStart = addDays(start, -6);
     const counts = [];
     for (let d = padStart; dateKey(d) <= dateKey(end); d = addDays(d, 1)) {
-      counts.push(countDoneOn(log, dateKey(d)));
+      counts.push(countDoneOn(list, log, dateKey(d)));
     }
 
     const perHabit = {};
-    HABITS.forEach(function (h) { perHabit[h.id] = { doneDays: 0, frac: 0 }; });
+    list.forEach(function (h) { perHabit[h.id] = { doneDays: 0, frac: 0 }; });
     const series = [];
     let totalDone = 0;
 
     for (let i = 0; i < n; i++) {
       const date = addDays(start, i);
       const key = dateKey(date);
-      const ids = doneIdsOn(log, key);
+      const ids = doneIdsOn(list, log, key);
       ids.forEach(function (id) { perHabit[id].doneDays++; });
       totalDone += ids.length;
       const idx = 6 + i;
@@ -147,16 +186,24 @@
         key: key,
         date: date,
         done: ids.length,
-        ratio: ids.length / HABITS.length,
-        rolling: windowSum / (window.length * HABITS.length)
+        ratio: nH ? ids.length / nH : 0,
+        rolling: nH ? windowSum / (window.length * nH) : 0
       });
     }
-    HABITS.forEach(function (h) { perHabit[h.id].frac = perHabit[h.id].doneDays / n; });
+    list.forEach(function (h) { perHabit[h.id].frac = perHabit[h.id].doneDays / n; });
 
-    return { days: n, totalDone: totalDone, possible: n * HABITS.length, rate: totalDone / (n * HABITS.length), perHabit: perHabit, series: series };
+    return {
+      days: n,
+      totalDone: totalDone,
+      possible: n * nH,
+      rate: nH ? totalDone / (n * nH) : 0,
+      perHabit: perHabit,
+      series: series
+    };
   }
 
-  function monthData(log, year, month, refDate) {
+  function monthData(habits, log, year, month, refDate) {
+    const list = Array.isArray(habits) ? habits : [];
     const ref = dayOf(refDate || new Date());
     const todayKey = dateKey(ref);
     const currentMonthStart = new Date(ref.getFullYear(), ref.getMonth(), 1, 12);
@@ -175,8 +222,8 @@
       const d = new Date(year, month, 1 - offset + i, 12);
       const key = dateKey(d);
       const inMonth = d.getMonth() === month && d.getFullYear() === year;
-      const done = inMonth ? doneIdsOn(log, key) : [];
-      const isPerfect = inMonth && done.length === HABITS.length;
+      const done = inMonth ? doneIdsOn(list, log, key) : [];
+      const isPerfect = inMonth && list.length > 0 && done.length === list.length;
       if (inMonth) {
         doneTotal += done.length;
         if (isPerfect) perfect++;
@@ -192,19 +239,124 @@
       });
     }
 
-    const rate = consideredDays ? doneTotal / (consideredDays * HABITS.length) : 0;
+    const rate = (consideredDays && list.length) ? doneTotal / (consideredDays * list.length) : 0;
     return { year: year, month: month, cells: cells, weeks: totalCells / 7, perfect: perfect, rate: rate, consideredDays: consideredDays };
   }
 
+  /* ---------- adding / removing habits ---------- */
+
+  function addHabit(state, input) {
+    const current = state && Array.isArray(state.habits) ? state.habits : [];
+    if (current.length >= MAX_HABITS) {
+      return { state: state, habit: null, error: 'Habit limit reached (' + MAX_HABITS + '). Remove one first.' };
+    }
+    const raw = input && typeof input === 'object' ? input : {};
+    const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ') : '';
+    if (!name) return { state: state, habit: null, error: 'Give the habit a name.' };
+    if (name.length > MAX_HABIT_NAME) return { state: state, habit: null, error: 'Name must be ' + MAX_HABIT_NAME + ' characters or fewer.' };
+    if (current.some(function (h) { return h.name.toLowerCase() === name.toLowerCase(); })) {
+      return { state: state, habit: null, error: 'A habit named "' + name + '" already exists.' };
+    }
+
+    const target = Number(raw.target);
+    if (!Number.isInteger(target) || target < 1 || target > MAX_TARGET) {
+      return { state: state, habit: null, error: 'Daily target must be a whole number from 1 to ' + MAX_TARGET.toLocaleString('en-US') + '.' };
+    }
+
+    let step = (raw.step === '' || raw.step === null || raw.step === undefined) ? 1 : Number(raw.step);
+    if (!Number.isInteger(step) || step < 1) {
+      return { state: state, habit: null, error: 'Step must be a whole number of at least 1.' };
+    }
+    if (target === 1) step = 1;
+    else if (step > target) {
+      return { state: state, habit: null, error: 'Step cannot be larger than the daily target.' };
+    }
+
+    const rawUnit = typeof raw.unit === 'string' ? raw.unit.trim() : '';
+    if (rawUnit.length > MAX_UNIT_LEN) {
+      return { state: state, habit: null, error: 'Unit must be ' + MAX_UNIT_LEN + ' characters or fewer.' };
+    }
+
+    const color = normalizeColor(raw.color);
+    if (!color) return { state: state, habit: null, error: 'Pick a valid colour.' };
+
+    let id = (typeof raw.id === 'string' && HABIT_ID_RE.test(raw.id) && !getHabit(current, raw.id))
+      ? raw.id
+      : 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    while (getHabit(current, id)) id += Math.floor(Math.random() * 10);
+
+    const habit = { id: id, name: name, note: autoNote(target, rawUnit), target: target, step: step, unit: rawUnit, color: color };
+    return {
+      state: Object.assign({}, state, { habits: current.concat([habit]) }),
+      habit: habit,
+      error: null
+    };
+  }
+
+  function removeHabit(state, id) {
+    const current = state && Array.isArray(state.habits) ? state.habits : [];
+    if (current.length <= 1 || !getHabit(current, id)) return state;
+    const habits = current.filter(function (h) { return h.id !== id; });
+    const log = {};
+    Object.keys(state.log || {}).forEach(function (key) {
+      const entry = state.log[key];
+      if (!entry || typeof entry !== 'object') return;
+      const next = Object.assign({}, entry);
+      delete next[id];
+      if (Object.keys(next).length) log[key] = next;
+    });
+    return Object.assign({}, state, { habits: habits, log: log });
+  }
+
+  /* ---------- storage sanitising / migration ---------- */
+
+  function cleanHabit(raw, usedIds, index) {
+    if (!raw || typeof raw !== 'object') return null;
+    const name = typeof raw.name === 'string' ? raw.name.trim().replace(/\s+/g, ' ').slice(0, MAX_HABIT_NAME) : '';
+    if (!name) return null;
+    let id = typeof raw.id === 'string' && HABIT_ID_RE.test(raw.id.trim()) ? raw.id.trim() : 'h' + (index + 1);
+    let n = index;
+    while (usedIds.has(id) || !HABIT_ID_RE.test(id)) {
+      n++;
+      id = ('h' + n).slice(0, 40);
+    }
+    usedIds.add(id);
+
+    const targetNum = Number(raw.target);
+    const target = Number.isFinite(targetNum) ? Math.max(1, Math.min(MAX_TARGET, Math.round(targetNum))) : 1;
+    const stepNum = Number(raw.step);
+    let step = Number.isFinite(stepNum) ? Math.max(1, Math.min(target, Math.round(stepNum))) : 1;
+    if (target === 1) step = 1;
+    const unit = typeof raw.unit === 'string' ? raw.unit.trim().slice(0, MAX_UNIT_LEN) : '';
+    const color = normalizeColor(raw.color) || ('h' + ((index % 5) + 1));
+    const note = typeof raw.note === 'string' && raw.note.trim()
+      ? raw.note.trim().slice(0, MAX_NOTE_LEN)
+      : autoNote(target, unit);
+    return { id: id, name: name, note: note, target: target, step: step, unit: unit, color: color };
+  }
+
   function sanitizeState(raw) {
-    const out = { log: {}, todos: [] };
-    if (!raw || typeof raw !== 'object') return out;
+    const out = { habits: [], log: {}, todos: [] };
+    if (!raw || typeof raw !== 'object') {
+      out.habits = defaultHabits();
+      return out;
+    }
+
+    if (Array.isArray(raw.habits)) {
+      const used = new Set();
+      raw.habits.slice(0, MAX_HABITS * 2).forEach(function (rh, i) {
+        if (out.habits.length >= MAX_HABITS) return;
+        const h = cleanHabit(rh, used, i);
+        if (h) out.habits.push(h);
+      });
+    }
+    if (!out.habits.length) out.habits = defaultHabits();
 
     if (raw.log && typeof raw.log === 'object' && !Array.isArray(raw.log)) {
       Object.keys(raw.log).slice(0, 5000).forEach(function (key) {
         if (!parseKey(key) || !raw.log[key] || typeof raw.log[key] !== 'object') return;
         const entry = {};
-        HABITS.forEach(function (h) {
+        out.habits.forEach(function (h) {
           const v = Number(raw.log[key][h.id]);
           if (Number.isFinite(v) && v > 0) entry[h.id] = Math.min(h.target, Math.round(v));
         });
@@ -229,15 +381,24 @@
   }
 
   return {
-    HABITS: HABITS,
-    BY_ID: BY_ID,
+    DEFAULT_HABITS: DEFAULT_HABITS,
+    defaultHabits: defaultHabits,
     STORAGE_KEY: STORAGE_KEY,
+    MAX_HABITS: MAX_HABITS,
+    MAX_HABIT_NAME: MAX_HABIT_NAME,
+    MAX_UNIT_LEN: MAX_UNIT_LEN,
+    MAX_TARGET: MAX_TARGET,
     MAX_TODOS: MAX_TODOS,
     MAX_TODO_LEN: MAX_TODO_LEN,
     dateKey: dateKey,
     today: today,
     parseKey: parseKey,
     addDays: addDays,
+    isColorToken: isColorToken,
+    isHexColor: isHexColor,
+    normalizeColor: normalizeColor,
+    getHabit: getHabit,
+    autoNote: autoNote,
     valueOn: valueOn,
     isDoneOn: isDoneOn,
     doneIdsOn: doneIdsOn,
@@ -249,6 +410,8 @@
     bestOverallStreak: bestOverallStreak,
     rangeStats: rangeStats,
     monthData: monthData,
+    addHabit: addHabit,
+    removeHabit: removeHabit,
     sanitizeState: sanitizeState
   };
 });

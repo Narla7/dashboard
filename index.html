@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="reckoner" data-mode="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>reckoner / habits</title>
-  <meta name="description" content="Personal habit and streak dashboard. Local-first, no accounts.">
+  <meta name="description" content="Local-first personal habit and streak dashboard. Add your own habits, themes, and dark or light mode.">
   <meta name="theme-color" content="#121110">
   <link rel="icon" href="assets/arch.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="theme-init.js"></script>
   <link rel="stylesheet" href="styles.css">
   <script src="habits.js" defer></script>
   <script src="app.js" defer></script>
@@ -25,29 +26,6 @@
     </symbol>
   </svg>
 
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="#top" aria-label="Reckoner habits home">
-        <svg class="brand-mark" aria-hidden="true"><use href="#i-arch"/></svg>
-        <span class="brand-name">reckoner</span>
-        <span class="brand-sep" aria-hidden="true">/</span>
-        <span class="brand-sub">habits</span>
-        <span class="badge">local</span>
-      </a>
-      <nav class="nav" aria-label="Sections">
-        <a href="#today">Today</a>
-        <a href="#insights">Insights</a>
-        <a href="#calendar">Calendar</a>
-      </nav>
-      <div class="header-clock" aria-label="Current local time">
-        <span class="dot" aria-hidden="true"></span>
-        <span id="clock-time">--:--</span>
-        <span class="clock-sep" aria-hidden="true">/</span>
-        <span id="clock-date">---</span>
-      </div>
-    </div>
-  </header>
-
   <main id="main" class="wrap">
     <noscript><p class="noscript">// this dashboard needs JavaScript to track habits in this browser.</p></noscript>
 
@@ -55,16 +33,33 @@
       <div class="hero-copy">
         <p class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Personal <i>/</i> daily protocol</p>
         <h1 id="date-title">Today</h1>
-        <p class="tagline">Five habits. All five keep the streak alive.</p>
+        <p class="tagline" id="tagline">5 habits. All 5 keep the streak alive.</p>
       </div>
-      <aside class="hero-facts" aria-label="Protocol facts">
-        <p class="facts-title">Protocol spec</p>
-        <dl>
-          <div><dt>habits</dt><dd>5 daily</dd></div>
-          <div><dt>streak rule</dt><dd>all five · strict</dd></div>
-          <div><dt>day resets</dt><dd>00:00 local</dd></div>
-          <div><dt>storage</dt><dd>this browser only</dd></div>
-        </dl>
+
+      <aside class="hero-side" aria-label="Dashboard controls">
+        <div class="prefs">
+          <div class="pref-field">
+            <label class="pref-label" for="theme-select">Theme</label>
+            <select id="theme-select" class="select">
+              <option value="reckoner">Reckoner (default)</option>
+              <option value="catppuccin">Catppuccin</option>
+              <option value="gruvbox">Gruvbox</option>
+              <option value="everforest">Everforest</option>
+              <option value="nord">Nord</option>
+              <option value="mono">Mono (B&amp;W)</option>
+            </select>
+          </div>
+          <div class="pref-field">
+            <span class="pref-label" id="mode-label">Mode</span>
+            <div class="seg mode-seg" role="group" aria-labelledby="mode-label">
+              <button type="button" data-mode="dark" aria-pressed="true">dark</button>
+              <button type="button" data-mode="light" aria-pressed="false">light</button>
+            </div>
+          </div>
+        </div>
+        <button id="add-habit" class="btn btn-primary hero-add" type="button">
+          <span>Add habit</span><span aria-hidden="true">+</span>
+        </button>
       </aside>
     </section>
 
@@ -83,8 +78,8 @@
         </header>
         <ul class="habit-list" id="habit-list"></ul>
         <div class="card-foot">
-          <span><b>tick</b> completes / resets · <b>− +</b> logs progress</span>
-          <span>all five = streak day</span>
+          <span><b>tick</b> completes / resets · <b>− +</b> logs progress · <b>×</b> removes</span>
+          <span id="streak-rule-foot">all 5 = streak day</span>
         </div>
       </section>
 
@@ -151,5 +146,91 @@
       <button id="reset-all" class="reset-btn" type="button">reset all data</button>
     </footer>
   </main>
+
+  <dialog id="habit-dialog" class="dialog" aria-labelledby="habit-dialog-title">
+    <form id="habit-form" class="habit-form" novalidate>
+      <header class="dialog-head">
+        <p class="card-kicker"><span>new</span> / habit</p>
+        <h2 id="habit-dialog-title">Add a habit</h2>
+        <p class="dialog-sub">One daily target. It joins today, streaks, insights and the calendar right away.</p>
+      </header>
+
+      <div class="form-grid">
+        <label class="field field--full">
+          <span class="field-label">Name</span>
+          <input id="habit-name" name="name" type="text" maxlength="40" placeholder="e.g. Drink water" autocomplete="off" autofocus required>
+        </label>
+        <label class="field">
+          <span class="field-label">Daily target</span>
+          <input id="habit-target" name="target" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric" required>
+        </label>
+        <label class="field">
+          <span class="field-label">Step <em>per + click</em></span>
+          <input id="habit-step" name="step" type="number" min="1" max="100000" step="1" placeholder="1" inputmode="numeric">
+        </label>
+        <label class="field field--unit">
+          <span class="field-label">Unit <em>optional</em></span>
+          <input id="habit-unit" name="unit" type="text" maxlength="12" placeholder="pages, min…" autocomplete="off">
+        </label>
+      </div>
+
+      <fieldset class="color-field">
+        <legend class="field-label">Colour</legend>
+        <div class="color-row" id="habit-colors">
+          <label class="color-option" title="Lime">
+            <input class="sr-only" type="radio" name="habit-color" value="#a9b665" aria-label="Lime">
+            <span class="swatch" style="--swatch:#a9b665"></span>
+          </label>
+          <label class="color-option" title="Green">
+            <input class="sr-only" type="radio" name="habit-color" value="#89b482" aria-label="Green">
+            <span class="swatch" style="--swatch:#89b482"></span>
+          </label>
+          <label class="color-option" title="Teal">
+            <input class="sr-only" type="radio" name="habit-color" value="#7daea3" aria-label="Teal">
+            <span class="swatch" style="--swatch:#7daea3"></span>
+          </label>
+          <label class="color-option" title="Sky">
+            <input class="sr-only" type="radio" name="habit-color" value="#7aa2f7" aria-label="Sky" checked>
+            <span class="swatch" style="--swatch:#7aa2f7"></span>
+          </label>
+          <label class="color-option" title="Purple">
+            <input class="sr-only" type="radio" name="habit-color" value="#b48ead" aria-label="Purple">
+            <span class="swatch" style="--swatch:#b48ead"></span>
+          </label>
+          <label class="color-option" title="Rose">
+            <input class="sr-only" type="radio" name="habit-color" value="#d3869b" aria-label="Rose">
+            <span class="swatch" style="--swatch:#d3869b"></span>
+          </label>
+          <label class="color-option" title="Red">
+            <input class="sr-only" type="radio" name="habit-color" value="#ea6962" aria-label="Red">
+            <span class="swatch" style="--swatch:#ea6962"></span>
+          </label>
+          <label class="color-option" title="Orange">
+            <input class="sr-only" type="radio" name="habit-color" value="#e78a4e" aria-label="Orange">
+            <span class="swatch" style="--swatch:#e78a4e"></span>
+          </label>
+          <label class="color-option" title="Gold">
+            <input class="sr-only" type="radio" name="habit-color" value="#d8a657" aria-label="Gold">
+            <span class="swatch" style="--swatch:#d8a657"></span>
+          </label>
+          <label class="color-option" title="Sand">
+            <input class="sr-only" type="radio" name="habit-color" value="#d7c483" aria-label="Sand">
+            <span class="swatch" style="--swatch:#d7c483"></span>
+          </label>
+          <label class="color-custom" id="habit-color-custom-wrap" title="Custom colour">
+            <input type="color" id="habit-color-custom" value="#7aa2f7" aria-label="Custom colour">
+            <span>Custom</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <p id="habit-form-error" class="form-error" role="alert" hidden></p>
+
+      <footer class="dialog-foot">
+        <button type="button" class="btn" id="habit-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary"><span>Add habit</span><span aria-hidden="true">+</span></button>
+      </footer>
+    </form>
+  </dialog>
 </body>
 </html>

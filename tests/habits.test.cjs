@@ -4,8 +4,18 @@ const H = require('../habits.js');
 
 const NOW = new Date(2026, 11, 29, 9, 30); // Tuesday, 29 Dec 2026 (local)
 
+function defaultHabits() { return H.defaultHabits(); }
+
 function fullDay() {
   return { reading: 1, journalling: 1, skipping: 1000, assignments: 120, studying: 120 };
+}
+
+function waterHabit(extra) {
+  return Object.assign({ id: 'water', name: 'Drink water', note: '8 glasses / day', target: 8, step: 1, unit: 'glasses', color: '#7aa2f7' }, extra || {});
+}
+
+function stateWith(log, habits, todos) {
+  return { habits: habits || defaultHabits(), log: log || {}, todos: todos || [] };
 }
 
 test('date keys stay on local calendar days across boundaries', () => {
@@ -17,59 +27,97 @@ test('date keys stay on local calendar days across boundaries', () => {
   assert.equal(H.dateKey(H.today(NOW)), '2026-12-29');
 });
 
+test('the starting five carry theme colour tokens and expected targets', () => {
+  assert.equal(H.DEFAULT_HABITS.length, 5);
+  assert.deepEqual(H.DEFAULT_HABITS.map(h => h.color), ['h1', 'h2', 'h3', 'h4', 'h5']);
+  assert.deepEqual(H.DEFAULT_HABITS.map(h => h.target), [1, 1, 1000, 120, 120]);
+  const copy = H.defaultHabits();
+  copy[0].name = 'Changed';
+  assert.equal(H.DEFAULT_HABITS[0].name, 'Reading'); // fresh copies, frozen master
+});
+
 test('overall streak counts back from yesterday while today is still open', () => {
+  const habits = defaultHabits();
   const log = { '2026-12-26': fullDay(), '2026-12-27': fullDay(), '2026-12-28': fullDay() };
-  assert.equal(H.overallStreak(log, NOW), 3); // today incomplete must not reset the run
+  assert.equal(H.overallStreak(habits, log, NOW), 3); // today incomplete must not reset the run
   log['2026-12-29'] = fullDay();
-  assert.equal(H.overallStreak(log, NOW), 4);
+  assert.equal(H.overallStreak(habits, log, NOW), 4);
 });
 
 test('missing yesterday breaks the streak until today is completed', () => {
+  const habits = defaultHabits();
   const log = { '2026-12-27': fullDay() };
-  assert.equal(H.overallStreak(log, NOW), 0);
+  assert.equal(H.overallStreak(habits, log, NOW), 0);
   log['2026-12-29'] = fullDay();
-  assert.equal(H.overallStreak(log, NOW), 1);
+  assert.equal(H.overallStreak(habits, log, NOW), 1);
 });
 
-test('a day counts toward the streak only when all five habits are done', () => {
+test('a day counts toward the streak only when every active habit is done', () => {
+  const habits = defaultHabits();
   const almost = fullDay();
   delete almost.studying;
   const log = { '2026-12-27': fullDay(), '2026-12-28': almost };
-  assert.equal(H.overallStreak(log, NOW), 0);
-  log['2026-12-29'] = fullDay();
-  assert.equal(H.overallStreak(log, NOW), 1);
+  assert.equal(H.overallStreak(habits, log, NOW), 0);
+  assert.equal(H.allDoneOn(habits, log, '2026-12-28'), false);
+
+  // Same log, but without Studying: the remaining four are all done.
+  const four = habits.filter(h => h.id !== 'studying');
+  assert.equal(H.allDoneOn(four, log, '2026-12-28'), true);
+  assert.equal(H.overallStreak(four, log, NOW), 2); // Dec 27 and Dec 28 now both count
+});
+
+test('custom habits join the streak rule and their own progress', () => {
+  const habits = defaultHabits().concat([waterHabit()]);
+  const log = {
+    '2026-12-27': fullDay(),
+    '2026-12-28': Object.assign(fullDay(), { water: 8 }),
+    '2026-12-29': Object.assign(fullDay(), { water: 5 })
+  };
+  assert.equal(H.overallStreak(habits, log, NOW), 1); // yesterday was complete, today still open
+  assert.equal(H.habitStreak(habits, log, 'water', NOW), 1); // 5/8 today is partial, yesterday counts
+  assert.equal(H.valueOn(habits, log, '2026-12-29', 'water'), 5);
+  log['2026-12-29'].water = 8;
+  assert.equal(H.overallStreak(habits, log, NOW), 2);
+  assert.equal(H.habitStreak(habits, log, 'water', NOW), 2);
 });
 
 test('habit streaks ignore partial progress and use the same today grace rule', () => {
+  const habits = defaultHabits();
   const log = {
     '2026-12-27': fullDay(),
     '2026-12-28': fullDay(),
     '2026-12-29': { skipping: 900 }
   };
-  assert.equal(H.habitStreak(log, 'skipping', NOW), 2);
-  assert.equal(H.habitStreak(log, 'reading', NOW), 2);
+  assert.equal(H.habitStreak(habits, log, 'skipping', NOW), 2);
+  assert.equal(H.habitStreak(habits, log, 'reading', NOW), 2);
   log['2026-12-29'].skipping = 1000;
-  assert.equal(H.habitStreak(log, 'skipping', NOW), 3);
-  assert.equal(H.habitStreak(log, 'studying', NOW), 2);
+  assert.equal(H.habitStreak(habits, log, 'skipping', NOW), 3);
+  assert.equal(H.habitStreak(habits, log, 'studying', NOW), 2);
+  assert.equal(H.habitStreak(habits, log, 'nope', NOW), 0);
 });
 
 test('best streak is the longest run of complete days anywhere in the log', () => {
+  const habits = defaultHabits();
   const log = {};
   ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28']
     .forEach(k => { log[k] = fullDay(); });
-  assert.equal(H.bestOverallStreak(log), 5);
-  assert.equal(H.bestOverallStreak({}), 0);
+  assert.equal(H.bestOverallStreak(habits, log), 5);
+  assert.equal(H.bestOverallStreak(habits, {}), 0);
 });
 
 test('withHabitValue clamps, never mutates, and prunes empty days', () => {
-  const before = { log: { '2026-12-28': fullDay() }, todos: [] };
+  const habits = defaultHabits().concat([waterHabit()]);
+  const before = stateWith({ '2026-12-28': fullDay() }, habits);
   const over = H.withHabitValue(before, '2026-12-29', 'skipping', 1500);
   assert.equal(over.log['2026-12-29'].skipping, 1000);
   assert.equal(before.log['2026-12-29'], undefined);
   assert.equal(over.todos, before.todos);
 
-  const under = H.withHabitValue(over, '2026-12-29', 'skipping', -50);
-  assert.equal(under.log['2026-12-29'], undefined);
+  const custom = H.withHabitValue(over, '2026-12-29', 'water', 12);
+  assert.equal(custom.log['2026-12-29'].water, 8);
+  const under = H.withHabitValue(custom, '2026-12-29', 'water', -3);
+  assert.equal(under.log['2026-12-29'].water, undefined);
+  assert.equal(under.log['2026-12-29'].skipping, 1000);
 
   const binary = H.withHabitValue(before, '2026-12-29', 'reading', 1);
   assert.equal(binary.log['2026-12-29'].reading, 1);
@@ -81,8 +129,9 @@ test('withHabitValue clamps, never mutates, and prunes empty days', () => {
 });
 
 test('rangeStats totals per habit, daily series, and a rolling 7-day average', () => {
+  const habits = defaultHabits();
   const log = { '2026-12-27': fullDay(), '2026-12-28': fullDay(), '2026-12-29': fullDay() };
-  const s = H.rangeStats(log, 14, NOW);
+  const s = H.rangeStats(habits, log, 14, NOW);
   assert.equal(s.days, 14);
   assert.equal(s.series.length, 14);
   assert.equal(s.series[0].key, '2026-12-16');
@@ -99,11 +148,29 @@ test('rangeStats totals per habit, daily series, and a rolling 7-day average', (
   assert.equal(s.series[0].rolling, 0);
 });
 
+test('rangeStats includes custom habits in possible check-ins and averages', () => {
+  const habits = defaultHabits().concat([waterHabit()]);
+  const log = {
+    '2026-12-27': Object.assign(fullDay(), { water: 8 }),
+    '2026-12-28': fullDay(),
+    '2026-12-29': Object.assign(fullDay(), { water: 8 })
+  };
+  const s = H.rangeStats(habits, log, 14, NOW);
+  assert.equal(s.possible, 84);
+  assert.equal(s.totalDone, 17);
+  assert.equal(s.perHabit.water.doneDays, 2);
+  assert.equal(s.series[13].ratio, 1); // 6/6 on the 29th
+  assert.equal(s.series[12].ratio, 5 / 6); // 5/6 on the 28th
+  assert.equal(s.series[11].ratio, 1); // 6/6 on the 27th
+  assert.ok(Math.abs(s.series[13].rolling - 17 / 42) < 1e-9);
+});
+
 test('monthData builds a Monday-first grid, marks today, and summarises to date', () => {
+  const habits = defaultHabits();
   const almost = fullDay();
   delete almost.studying;
   const log = { '2026-12-27': fullDay(), '2026-12-28': fullDay(), '2026-12-29': almost };
-  const m = H.monthData(log, 2026, 11, NOW);
+  const m = H.monthData(habits, log, 2026, 11, NOW);
   assert.equal(m.cells.length, 35);
   assert.equal(m.weeks, 5);
   assert.equal(m.cells[0].day, 30); // Nov 30 leads the Monday-first row
@@ -120,18 +187,127 @@ test('monthData builds a Monday-first grid, marks today, and summarises to date'
   assert.equal(m.consideredDays, 29);
   assert.equal(m.rate, 14 / (29 * 5));
 
-  const future = H.monthData(log, 2027, 0, NOW); // Jan 2027
+  const future = H.monthData(habits, log, 2027, 0, NOW); // Jan 2027
   assert.equal(future.consideredDays, 0);
   assert.equal(future.rate, 0);
 });
 
-test('sanitizeState survives malformed storage and enforces caps', () => {
+test('monthData marks a day perfect only when custom habits are done too', () => {
+  const habits = defaultHabits().concat([waterHabit()]);
+  const log = {
+    '2026-12-27': fullDay(),
+    '2026-12-28': Object.assign(fullDay(), { water: 8 }),
+    '2026-12-29': Object.assign(fullDay(), { water: 3 })
+  };
+  const m = H.monthData(habits, log, 2026, 11, NOW);
+  assert.equal(m.cells.find(c => c.day === 28).perfect, true);
+  assert.equal(m.cells.find(c => c.day === 27).perfect, false);
+  assert.equal(m.cells.find(c => c.day === 29).perfect, false);
+  assert.equal(m.cells.find(c => c.day === 29).doneIds.length, 5);
+  assert.equal(m.cells.find(c => c.day === 29).doneIds.includes('water'), false);
+  assert.equal(m.perfect, 1);
+  assert.equal(m.rate, (5 + 6 + 5) / (29 * 6));
+});
+
+test('addHabit validates input, normalises it, and appends without mutating', () => {
+  const before = stateWith({}, defaultHabits());
+  const ok = H.addHabit(before, { id: 'water', name: '  Drink   water ', target: '8', step: '', unit: ' glasses ', color: '#7AA2F7' });
+  assert.equal(ok.error, null);
+  assert.deepEqual(ok.habit, { id: 'water', name: 'Drink water', note: '8 glasses / day', target: 8, step: 1, unit: 'glasses', color: '#7aa2f7' });
+  assert.equal(before.habits.length, 5);
+  assert.equal(ok.state.habits.length, 6);
+  assert.equal(ok.state.habits[5].id, 'water');
+
+  // target 1 is a daily check; step is forced to 1
+  const check = H.addHabit(before, { name: 'Meditate', target: 1, step: 99, color: '#b48ead' });
+  assert.equal(check.error, null);
+  assert.equal(check.habit.step, 1);
+  assert.equal(check.habit.note, 'daily check');
+  assert.match(check.habit.id, /^[a-z0-9]+$/i);
+
+  const withUnit = H.addHabit(before, { name: 'Skincare', target: 1, unit: 'routine', color: 'h2' });
+  assert.equal(withUnit.habit.note, '1 routine / day');
+  assert.equal(withUnit.habit.color, 'h2');
+
+  const numeric = H.addHabit(before, { name: 'Push-ups', target: 30, step: 5, color: '#e78a4e' });
+  assert.equal(numeric.habit.note, '30 / day');
+  assert.equal(numeric.habit.step, 5);
+
+  // A colliding id is regenerated rather than rejected.
+  const dupId = H.addHabit(before, { name: 'Another', target: 2, color: '#e78a4e', id: 'reading' });
+  assert.equal(dupId.error, null);
+  assert.notEqual(dupId.habit.id, 'reading');
+});
+
+test('addHabit rejects bad names, duplicates, targets, steps, units, colours and overflow', () => {
+  const base = stateWith({}, defaultHabits());
+  assert.match(H.addHabit(base, { name: '   ', target: 1, color: '#7aa2f7' }).error, /name/i);
+  assert.match(H.addHabit(base, { name: 'reading', target: 1, color: '#7aa2f7' }).error, /already exists/i);
+  for (const target of [0, -2, 1.5, 100001, 'abc', '', null]) {
+    assert.match(H.addHabit(base, { name: 'Valid', target, color: '#7aa2f7' }).error, /target/i, 'target ' + JSON.stringify(target));
+  }
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, step: 0, color: '#7aa2f7' }).error, /step/i);
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, step: 1.5, color: '#7aa2f7' }).error, /step/i);
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, step: 6, color: '#7aa2f7' }).error, /step/i);
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, unit: 'x'.repeat(13), color: '#7aa2f7' }).error, /unit/i);
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, color: 'red' }).error, /colour/i);
+  assert.match(H.addHabit(base, { name: 'Valid', target: 5, color: '#12345' }).error, /colour/i);
+
+  const full = stateWith({}, defaultHabits().concat(Array.from({ length: H.MAX_HABITS - 5 }, (_, i) => waterHabit({ id: 'h' + i, name: 'Habit ' + i }))));
+  assert.equal(full.habits.length, H.MAX_HABITS);
+  assert.match(H.addHabit(full, { name: 'One more', target: 2, color: '#7aa2f7' }).error, /limit/i);
+});
+
+test('removeHabit drops the habit and its history but refuses to remove the last one', () => {
+  const habits = defaultHabits().concat([waterHabit()]);
+  const log = {
+    '2026-12-27': Object.assign(fullDay(), { water: 8 }),
+    '2026-12-28': fullDay(),
+    '2026-12-29': { water: 8 }
+  };
+  const before = stateWith(log, habits);
+  const removed = H.removeHabit(before, 'water');
+  assert.equal(removed.habits.length, 5);
+  assert.equal(H.getHabit(removed.habits, 'water'), null);
+  assert.equal(removed.log['2026-12-27'].water, undefined);
+  assert.equal(removed.log['2026-12-27'].reading, 1);
+  assert.equal(removed.log['2026-12-29'], undefined); // only-water day is pruned
+  assert.equal(before.log['2026-12-29'].water, 8); // input untouched
+  assert.equal(H.overallStreak(removed.habits, removed.log, NOW), 2); // Dec 27 and Dec 28 now count
+
+  const four = H.removeHabit(removed, 'studying');
+  assert.equal(H.overallStreak(four.habits, four.log, NOW), 2); // both days stay complete for the remaining four
+  assert.equal(four.log['2026-12-28'].studying, undefined);
+
+  assert.equal(H.removeHabit(four, 'missing'), four);
+  let one = stateWith({}, [waterHabit()]);
+  assert.equal(H.removeHabit(one, 'water'), one);
+});
+
+test('sanitizeState survives malformed storage, migrates v1 data, and enforces caps', () => {
+  // Legacy shape from the first release: no habits array.
+  const legacy = H.sanitizeState({
+    log: { '2026-12-29': { reading: 1, skipping: 1000 }, 'bad': { reading: 1 } },
+    todos: [{ id: 'a', text: '  read chapter 3  ', done: true, createdAt: 42 }]
+  });
+  assert.deepEqual(legacy.habits.map(h => h.id), ['reading', 'journalling', 'skipping', 'assignments', 'studying']);
+  assert.deepEqual(legacy.log, { '2026-12-29': { reading: 1, skipping: 1000 } });
+  assert.equal(legacy.todos[0].text, 'read chapter 3');
+
   const raw = {
+    habits: [
+      { id: 'water', name: 'Drink water', target: 8, step: 3, unit: 'glasses', color: '#7AA2F7' },
+      { id: 'water', name: 'Dup id', target: 2, color: 'h2' },
+      { name: '', target: 3 },
+      null,
+      { id: 'reading2', name: 'Read more', target: 1, step: 9, color: 'not-a-colour' },
+      { id: 'bad id!', name: 'Bad id', target: 'lots', step: 'x', color: '#abc' }
+    ],
     log: {
-      '2026-12-29': { reading: 5, skipping: 'lots', studying: 9999, assignments: -3, bogus: 1 },
-      '2026-02-30': fullDay(),
-      'bad': fullDay(),
-      '2026-12-28': 'nope'
+      '2026-12-29': { water: 99, h2: 1, reading2: 5, ghost: 4, h1: 9 },
+      '2026-12-28': { ghost: 4 },
+      '2026-02-30': { water: 8 },
+      'bad': { water: 8 }
     },
     todos: [
       null,
@@ -142,13 +318,30 @@ test('sanitizeState survives malformed storage and enforces caps', () => {
     ]
   };
   const clean = H.sanitizeState(raw);
-  assert.deepEqual(Object.keys(clean.log), ['2026-12-29']);
-  assert.deepEqual(clean.log['2026-12-29'], { reading: 1, studying: 120 });
+  assert.equal(clean.habits.length, 4);
+  assert.equal(clean.habits[0].id, 'water');
+  assert.equal(clean.habits[0].color, '#7aa2f7');
+  assert.equal(clean.habits[0].target, 8);
+  assert.equal(clean.habits[0].step, 3);
+  assert.deepEqual(clean.habits.map(h => h.id), ['water', 'h2', 'reading2', 'h6']);
+  assert.equal(clean.habits[2].name, 'Read more');
+  assert.equal(clean.habits[2].target, 1);
+  assert.equal(clean.habits[2].step, 1);
+  assert.match(clean.habits[2].color, /^h[1-5]$/);
+  assert.equal(clean.habits[3].target, 1); // non-numeric target falls back
+  assert.equal(clean.habits[3].step, 1);
+  assert.equal(clean.habits[3].note, 'daily check');
+  assert.equal(new Set(clean.habits.map(h => h.id)).size, 4);
+
+  assert.deepEqual(clean.log, { '2026-12-29': { water: 8, h2: 1, reading2: 1 } });
   assert.equal(clean.todos.length, 3);
   assert.deepEqual(clean.todos[0], { id: 'a', text: 'read chapter 3', done: true, createdAt: 42 });
   assert.notEqual(clean.todos[1].id, 'a');
   assert.equal(clean.todos[1].done, false);
   assert.equal(clean.todos[2].text.length, H.MAX_TODO_LEN);
-  assert.deepEqual(H.sanitizeState(null), { log: {}, todos: [] });
-  assert.deepEqual(H.sanitizeState('{oops'), { log: {}, todos: [] });
+
+  assert.equal(H.sanitizeState(null).habits.length, 5);
+  assert.equal(H.sanitizeState({ habits: [] }).habits.length, 5);
+  assert.equal(H.sanitizeState({ habits: [{ name: '' }, null] }).habits.length, 5);
+  assert.equal(H.sanitizeState({ habits: Array.from({ length: 30 }, (_, i) => ({ id: 'h' + i, name: 'Habit ' + i, target: 1, color: '#7aa2f7' })) }).habits.length, H.MAX_HABITS);
 });

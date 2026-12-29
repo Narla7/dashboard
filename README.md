@@ -2,20 +2,52 @@
 
 A local-first personal habit, streak, and to-do dashboard. Its visual language follows the
 Reckoner desktop in `~/rice`: Gruvbox / Miasma colours, JetBrains Mono, sharp 1px borders,
-small numbered kickers, and olive accents.
+small numbered kickers, and olive accents. No build step and no dependencies.
 
-## Run
+## Features
+
+- **Habits that fit you** — start from five defaults, add up to 11 more (16 total), and remove
+  any you don't want. New habits take a name, daily target, optional step and unit, and a
+  colour picked from the palette or the native colour picker.
+- **Streaks** — a streak day is a day where every active habit hits target. Per-habit streaks
+  are shown on each row. Today doesn't break a streak until the day is over.
+- **To-dos** — one-off tasks that never affect streaks.
+- **Themes** — Reckoner (default), Catppuccin, Gruvbox, Everforest, Nord, and Mono (black &
+  white minimal), each with dark and light variants. The default is Reckoner dark.
+- **Local data** — everything lives in `localStorage`; the container only serves static files.
+
+## Run locally
 
 ```bash
-cd ~/dashboard
 python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-No build step or dependencies. Opening `index.html` directly mostly works too, but serving the
-folder avoids `file://` storage quirks in some browsers.
+## Run with Docker
+
+```bash
+docker build -t reckoner-habits .
+docker run -d --name dashboard -p 8080:80 --restart unless-stopped reckoner-habits
+# open http://localhost:8080
+```
+
+Or with Compose:
+
+```bash
+docker compose up -d --build
+```
+
+The image is nginx serving the static files with gzip, a Content-Security-Policy, security
+headers, and a `/healthz` endpoint used by `HEALTHCHECK`.
+
+**Your data is not stored in the container.** Habits, history, to-dos, and theme preferences
+live in the browser's `localStorage`, which is scoped to the scheme + host + port. Keep opening
+the dashboard from the same address (for example `http://localhost:8080`) and back up browser
+data if it matters. Moving to a new port or hostname starts with an empty dashboard.
 
 ## Habits
+
+Default five:
 
 | Habit | Target | How to log |
 |---|---|---|
@@ -25,24 +57,46 @@ folder avoids `file://` storage quirks in some browsers.
 | Assignments | 120 minutes (2 hrs) | tick, or `−` / `+` in steps of 30 |
 | Studying | 120 minutes (2 hrs) | tick, or `−` / `+` in steps of 30 |
 
-Ticking a numeric habit marks it complete; ticking it again resets it to zero. If "skipping"
-means something other than jump-rope skips, edit its entry in `habits.js`.
+Click **Add habit** to create your own:
 
-## Rules
+- **Daily target** — any whole number from 1 to 100,000. Target `1` becomes a simple daily
+  check; anything higher gets a progress bar and `−` / `+` stepper.
+- **Step** — how much one `+` click adds (defaults to 1; forced to 1 when the target is 1).
+- **Unit** — optional label such as `pages`, `glasses`, or `min`.
+- **Colour** — ten presets plus a custom colour picker. Custom habits keep their exact colour
+  across themes; the five defaults use per-theme palette slots so they adapt to each theme.
 
-- A **streak day** is a day where all five habits hit target. The current streak counts back
-  from today if today is complete, otherwise from yesterday — today only breaks the streak
-  once it is over. Per-habit streaks follow the same rule.
-- Partial progress counts toward that habit's bar, not completion.
-- Days roll over at local midnight (the dashboard re-renders if left open).
-- The to-do list is for one-off tasks and never affects streaks.
+Ticking a numeric habit marks it complete; ticking it again resets it to zero. The `×` on a
+habit removes it after a confirmation, including its logged history — historical "perfect
+days" are recalculated from the remaining habits. The last remaining habit can't be removed.
+Adding a habit also applies to history: earlier days without it no longer count as perfect or
+as part of a streak.
+
+If "skipping" means something other than jump-rope skips, edit its entry in `habits.js`.
+
+## Themes and dark / light
+
+Pick a theme and mode in the top-right controls. Preferences are saved separately from habit
+data, so **reset all data** restores the default five habits and clears history/to-dos without
+changing your theme. `theme-init.js` applies the saved theme before first paint to avoid a
+light-mode flash.
+
+| Theme | Dark | Light |
+|---|---|---|
+| Reckoner (default) | warm Gruvbox / Miasma dark | warm parchment |
+| Catppuccin | Mocha | Latte |
+| Gruvbox | classic dark | classic light |
+| Everforest | dark medium | light medium |
+| Nord | Polar Night | Snow Storm |
+| Mono | black & white minimal | black & white minimal |
 
 ## Data
 
-Everything is stored in `localStorage` under `reckoner.habits.v1`; nothing leaves the browser.
-There are no accounts or sync. Browser storage is tied to the address and port, so keep opening
-the dashboard from the same URL. "reset all data" in the footer clears habits, history, and
-to-dos after a confirmation.
+- `reckoner.habits.v1` — `{ habits, log, todos }`. First-release `{ log, todos }` data migrates
+  automatically onto the default five.
+- `reckoner.theme`, `reckoner.mode` — theme family and dark/light preference.
+- **reset all data** in the footer asks for confirmation, restores the default five, and clears
+  history and to-dos.
 
 ## Verify
 
@@ -50,5 +104,6 @@ to-dos after a confirmation.
 node --test tests/
 ```
 
-`tests/habits.test.cjs` covers date keys, streak rules, clamping, range stats, the calendar
-grid, and sanitising stored data.
+`tests/habits.test.cjs` covers date keys, streak rules, custom habit validation, removing
+habits and their history, per-habit totals, the calendar grid, and sanitising/migrating stored
+data.
