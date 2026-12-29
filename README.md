@@ -27,8 +27,8 @@ python3 -m http.server 8000
 
 ```bash
 docker build -t reckoner-habits .
-docker run -d --name dashboard -p 8080:80 --restart unless-stopped reckoner-habits
-# open http://localhost:8080
+docker run -d --name dashboard -p 67:80 --restart unless-stopped reckoner-habits
+# open http://localhost:67
 ```
 
 Or with Compose:
@@ -42,7 +42,7 @@ headers, and a `/healthz` endpoint used by `HEALTHCHECK`.
 
 **Your data is not stored in the container.** Habits, history, to-dos, and theme preferences
 live in the browser's `localStorage`, which is scoped to the scheme + host + port. Keep opening
-the dashboard from the same address (for example `http://localhost:8080`) and back up browser
+the dashboard from the same address (for example `http://localhost:67`) and back up browser
 data if it matters. Moving to a new port or hostname starts with an empty dashboard.
 
 ## Habits
