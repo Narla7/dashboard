@@ -4,7 +4,7 @@ const H = require('../habits.js');
 
 const NOW = new Date(2026, 11, 29, 9, 30); // Tuesday, 29 Dec 2026 (local)
 
-function defaultHabits() { return H.defaultHabits(); }
+function defaultHabits(startDate) { return H.defaultHabits(startDate); }
 
 function fullDay() {
   return { reading: 1, journalling: 1, skipping: 1000, assignments: 120, studying: 120 };
@@ -260,9 +260,9 @@ test('monthData marks a day perfect only when custom habits are done too', () =>
 
 test('addHabit validates input, normalises it, and appends without mutating', () => {
   const before = stateWith({}, defaultHabits());
-  const ok = H.addHabit(before, { id: 'water', name: '  Drink   water ', target: '8', step: '', unit: ' glasses ', color: '#7AA2F7' });
+  const ok = H.addHabit(before, { id: 'water', name: '  Drink   water ', target: '8', step: '', unit: ' glasses ', color: '#7AA2F7', startDate: '2026-12-24' });
   assert.equal(ok.error, null);
-  assert.deepEqual(ok.habit, { id: 'water', name: 'Drink water', note: '8 glasses / day', target: 8, step: 1, unit: 'glasses', color: '#7aa2f7' });
+  assert.deepEqual(ok.habit, { id: 'water', name: 'Drink water', note: '8 glasses / day', target: 8, step: 1, unit: 'glasses', color: '#7aa2f7', startDate: '2026-12-24', archivedOn: '', days: '1111111' });
   assert.equal(before.habits.length, 5);
   assert.equal(ok.state.habits.length, 6);
   assert.equal(ok.state.habits[5].id, 'water');
@@ -356,7 +356,8 @@ test('zero habits is a valid state: stats stay zero and adding starts fresh', ()
   assert.equal(s.totalDone, 0);
   assert.deepEqual(s.perHabit, {});
   assert.equal(s.series.length, 3);
-  assert.equal(s.series[0].ratio, 0);
+  assert.equal(s.series[0].ratio, null);
+  assert.equal(s.series[0].rolling, null);
 
   const m = H.monthData(habits, log, 2026, 11, NOW);
   assert.equal(m.perfect, 0);
@@ -402,6 +403,188 @@ test('buildStreakRows summarises overall and per-habit streaks for streaks.csv',
   assert.equal(runRows[0].best_streak, 4);
   assert.equal(runRows[0].total_days_done, 4);
   assert.equal(runRows[0].as_of, '2026-12-29');
+});
+
+function gymHabit(extra) {
+  return Object.assign({ id: 'gym', name: 'Gym', note: '1 session / day', target: 1, step: 1, unit: '', color: '#7aa2f7', startDate: '2026-12-28', archivedOn: '', days: '1010100' }, extra || {}); // Mon/Wed/Fri
+}
+
+test('habits only count from startDate, on scheduled weekdays, and outside pauses', () => {
+  const habits = defaultHabits('2026-12-25');
+  const water = { id: 'water', name: 'Water', note: '', target: 8, step: 1, unit: '', color: '#7aa2f7', startDate: '2026-12-27', archivedOn: '', days: '1010100' };
+  const list = habits.concat([water]);
+  assert.equal(H.habitStartedOn(habits[0], '2026-12-24'), false);
+  assert.equal(H.habitStartedOn(habits[0], '2026-12-25'), true);
+  assert.equal(H.requiredHabitsOn(list, [], '2026-12-26').length, 5); // water hasn't started yet
+  assert.equal(H.requiredHabitsOn(list, [], '2026-12-28').length, 6); // Monday: water due
+  assert.equal(H.requiredHabitsOn(list, [], '2026-12-29').length, 5); // Tuesday: water off-schedule
+  assert.equal(H.isHabitRequiredOn(water, [], '2026-12-28'), true);
+  assert.equal(H.isHabitRequiredOn(water, [], '2026-12-27'), false);
+  assert.equal(H.isHabitRequiredOn(water, [], '2026-12-29'), false);
+
+  const pauses = [{ date: '2026-12-28', habitId: 'water' }, { date: '2026-12-29', habitId: '*' }];
+  assert.equal(H.isHabitRequiredOn(water, pauses, '2026-12-28'), false);
+  assert.deepEqual(H.requiredHabitsOn(list, pauses, '2026-12-29'), []);
+  const neutral = H.daySummary(list, {}, '2026-12-29', pauses);
+  assert.equal(neutral.requiredCount, 0);
+  assert.equal(neutral.ratio, null);
+  assert.equal(neutral.complete, false);
+  assert.equal(H.allDoneOn(list, {}, '2026-12-29', pauses), false); // neutral is not a perfect day
+
+  // Archive removes future requiredness but keeps the habit and its history
+  const archived = H.archiveHabit(stateWith({}, list), 'reading', '2026-12-28');
+  assert.equal(archived.habits.length, 6);
+  assert.equal(H.habitArchivedOn(H.getHabit(archived.habits, 'reading')), '2026-12-28');
+  assert.equal(H.isHabitRequiredOn(H.getHabit(archived.habits, 'reading'), [], '2026-12-27'), true);
+  assert.equal(H.isHabitRequiredOn(H.getHabit(archived.habits, 'reading'), [], '2026-12-28'), false);
+  assert.equal(H.activeHabitsOn(archived.habits, '2026-12-28').some((h) => h.id === 'reading'), false);
+  // Restoring pauses the archived gap and makes it required again from the restore date
+  const restored = H.restoreHabit(archived, 'reading', '2026-12-29');
+  assert.equal(H.habitArchivedOn(H.getHabit(restored.habits, 'reading')), '');
+  assert.equal(H.isHabitRequiredOn(H.getHabit(restored.habits, 'reading'), restored.pauses, '2026-12-28'), false);
+  assert.equal(H.isHabitRequiredOn(H.getHabit(restored.habits, 'reading'), restored.pauses, '2026-12-29'), true);
+  assert.equal(H.isHabitRequiredOn(H.getHabit(restored.habits, 'reading'), restored.pauses, '2026-12-27'), true);
+});
+
+test('streaks skip neutral days (off-schedule, paused) and only break on missed required days', () => {
+  const gym = [gymHabit()];
+  const friday = new Date(2027, 0, 1, 12); // Fri 1 Jan 2027
+  const both = { '2026-12-28': { gym: 1 }, '2026-12-30': { gym: 1 } };
+  assert.equal(H.overallStreak(gym, both, friday), 2); // Fri today still open; Tue/Thu/Sat/Sun neutral
+  assert.equal(H.habitStreak(gym, both, 'gym', friday), 2);
+  const fridayDone = Object.assign({}, both, { '2027-01-01': { gym: 1 } });
+  assert.equal(H.overallStreak(gym, fridayDone, friday), 3);
+  assert.equal(H.habitBestStreak(gym, both, 'gym'), 2);
+
+  // Missing Wednesday breaks the run; today's grace only covers the reference day
+  const missedWed = { '2026-12-28': { gym: 1 }, '2027-01-01': { gym: 1 } };
+  assert.equal(H.overallStreak(gym, missedWed, friday), 1);
+  assert.equal(H.overallStreak(gym, { '2026-12-28': { gym: 1 } }, new Date(2026, 11, 30, 12)), 1); // Wed open -> Monday counts
+  // Pausing Wednesday keeps Monday's run alive
+  const pauseWed = [{ date: '2026-12-30', habitId: 'gym' }];
+  assert.equal(H.overallStreak(gym, { '2026-12-28': { gym: 1 }, '2027-01-01': { gym: 1 } }, friday, pauseWed), 2);
+  // Archived habit's current streak freezes at the day before archiving
+  const archived = H.archiveHabit(stateWith({ '2026-12-28': { gym: 1 } }, gym), 'gym', '2026-12-29');
+  assert.equal(H.habitStreak(archived.habits, archived.log, 'gym', friday, []), 1);
+});
+
+test('lifecycle-aware consistency counts only required habit-days as opportunities', () => {
+  const defaults = defaultHabits('2026-12-25');
+  const water = { id: 'water', name: 'Water', note: '', target: 8, step: 1, unit: '', color: '#7aa2f7', startDate: '2026-12-27', archivedOn: '', days: '1010100' }; // Mon/Wed/Fri
+  const list = defaults.concat([water]);
+  const log = {
+    '2026-12-28': Object.assign(fullDay(), { water: 8 }), // Monday: defaults + water
+    '2026-12-25': fullDay(),
+    '2026-12-29': Object.assign(fullDay(), { water: 8 }) // Tuesday: water not required
+  };
+  const pauses = [{ date: '2026-12-29', habitId: '*' }];
+  const s = H.lifetimeStats(list, log, '2026-12-25', NOW, pauses);
+  assert.equal(s.days, 5); // Dec 25..29 calendar days
+  // Required: Dec25 5 + Dec26 5 + Dec27 5 + Dec28 6 + Dec29 0 (paused) = 21
+  assert.equal(s.possible, 21);
+  // Done: Dec25 5 + Dec28 6; Dec29's log entries are ignored because the day is paused
+  assert.equal(s.totalDone, 11);
+  assert.equal(s.rate, 11 / 21);
+  assert.equal(s.perHabit.water.requiredDays, 1);
+  assert.equal(s.perHabit.water.doneDays, 1);
+  assert.equal(s.perHabit.water.frac, 1);
+  assert.equal(s.perHabit.reading.requiredDays, 4);
+  assert.equal(s.perHabit.reading.doneDays, 2); // Dec25 and Dec28 only
+  assert.equal(s.series[4].key, '2026-12-29');
+  assert.equal(s.series[4].required, 0);
+  assert.equal(s.series[4].ratio, null);
+  assert.equal(s.series[3].required, 6);
+  assert.equal(s.series[3].ratio, 1);
+  assert.equal(s.series[2].required, 5); // Sunday: water active but not scheduled
+  assert.equal(s.series[2].ratio, 0);
+
+  const m = H.monthData(list, log, 2026, 11, NOW, pauses);
+  assert.equal(m.cells.find((c) => c.day === 29).neutral, true);
+  assert.equal(m.cells.find((c) => c.day === 29).perfect, false);
+  assert.equal(m.cells.find((c) => c.day === 28).requiredIds.length, 6);
+  assert.equal(m.cells.find((c) => c.day === 28).perfect, true);
+  assert.equal(m.perfect, 2); // Dec 25 and Dec 28
+  assert.equal(m.rate, 11 / 21); // same required/done totals over the elapsed month days
+});
+
+test('updateHabit edits fields, validates, clamps lowered targets, and keeps existing history', () => {
+  let st = stateWith({ '2026-12-28': { water: 8 } }, defaultHabits('2026-12-25').concat([waterHabit({ startDate: '2026-12-26' })]));
+  const lowered = H.updateHabit(st, 'water', { name: 'H2O', target: 4, step: 1, unit: 'glasses', color: '#12ab34', days: '1111100' });
+  assert.equal(lowered.error, null);
+  assert.equal(lowered.habit.name, 'H2O');
+  assert.equal(lowered.habit.target, 4);
+  assert.equal(lowered.habit.note, '4 glasses / day');
+  assert.equal(lowered.habit.color, '#12ab34');
+  assert.equal(lowered.habit.days, '1111100');
+  assert.equal(lowered.habit.startDate, '2026-12-26'); // lifecycle preserved
+  assert.equal(lowered.state.log['2026-12-28'].water, 4); // clamped to the new target
+  assert.equal(st.log['2026-12-28'].water, 8); // input untouched
+  // renaming without changing target/unit keeps the existing note
+  const renamed = H.updateHabit(st, 'studying', { name: 'Revision', target: 120, step: 30, unit: 'min', color: 'h5', days: '1111111' });
+  assert.equal(renamed.error, null);
+  assert.equal(renamed.habit.note, 'focused study · 2 hrs');
+  const backdated = H.updateHabit(st, 'water', { name: 'Water', target: 8, step: 1, unit: 'glasses', color: '#12ab34', startDate: '2026-12-20' });
+  assert.equal(backdated.error, null);
+  assert.equal(backdated.habit.startDate, '2026-12-20');
+  assert.match(H.updateHabit(st, 'water', { name: 'Water', target: 8, color: '#12ab34', startDate: 'nope' }).error, /start date/i);
+
+  assert.match(H.updateHabit(st, 'water', { name: 'reading', target: 8, color: '#12ab34' }).error, /already exists/i);
+  assert.match(H.updateHabit(st, 'water', { name: 'X', target: 8, days: '0000000', color: '#12ab34' }).error, /at least one day/i);
+  assert.match(H.updateHabit(st, 'water', { name: 'X', target: 5, step: 6, color: '#12ab34' }).error, /step/i);
+  assert.match(H.updateHabit(st, 'missing', { name: 'X', target: 1, color: '#12ab34' }).error, /not found/i);
+});
+
+test('setPauses handles ranges (all or one habit), clearing rules and limits; withNote stores notes', () => {
+  let st = stateWith({}, defaultHabits('2026-12-25'));
+  st = H.setPauses(st, '2026-12-28', '2026-12-30', '*', true);
+  assert.equal(st.pauses.length, 3);
+  assert.deepEqual(st.pauses.map((p) => p.date + ':' + p.habitId), ['2026-12-28:*', '2026-12-29:*', '2026-12-30:*']);
+  assert.equal(H.setPauses(st, '2026-12-28', '2026-12-30', '*', true).pauses.length, 3); // idempotent
+  st = H.setPauses(st, '2026-12-29', '2026-12-29', 'reading', true);
+  assert.equal(st.pauses.length, 4);
+  // clearing '*' on Dec 29 removes every pause scope on that date
+  st = H.setPauses(st, '2026-12-29', '2026-12-29', '*', false);
+  assert.deepEqual(st.pauses.map((p) => p.date + ':' + p.habitId), ['2026-12-28:*', '2026-12-30:*']);
+  st = H.setPauses(st, '2026-12-28', '2026-12-28', 'reading', true);
+  st = H.setPauses(st, '2026-12-28', '2026-12-28', 'reading', false);
+  assert.deepEqual(st.pauses.map((p) => p.date + ':' + p.habitId), ['2026-12-28:*', '2026-12-30:*']);
+  assert.equal(H.setPauses(st, '2026-12-30', '2026-12-28', '*', true), st); // reversed range rejected
+  assert.equal(H.setPauses(st, '2026-01-01', '2027-12-31', '*', true), st); // > 366 days rejected
+  assert.equal(H.setPauses(st, '2026-12-28', '2026-12-28', 'missing', true), st);
+
+  let noted = H.withNote(st, '2026-12-29', '  Felt great today  ');
+  assert.deepEqual(noted.notes, { '2026-12-29': 'Felt great today' });
+  noted = H.withNote(noted, '2026-12-29', '   ');
+  assert.deepEqual(noted.notes, {});
+  assert.equal(H.withNote(noted, 'not-a-date', 'x'), noted);
+});
+
+test('sanitizeState migrates old habits with a historical start date and sanitises pauses/notes', () => {
+  const raw = {
+    habits: [
+      { id: 'reading', name: 'Reading', target: 1, color: 'h1', days: '1010100' },
+      { id: 'water', name: 'Water', target: 8, color: '#7aa2f7', startDate: '2026-12-28', archivedOn: '2026-12-29' }
+    ],
+    log: { '2026-12-25': { reading: 1, water: 8 } },
+    pauses: [
+      { date: '2026-12-28', habitId: '*' },
+      { date: '2026-12-28', habitId: 'water' },
+      { date: '2026-12-27', habitId: 'ghost' },
+      { date: 'bad', habitId: '*' }
+    ],
+    notes: { '2026-12-28': '  note one  ', 'bad': 'x', '2026-12-27': '   ' }
+  };
+  const clean = H.sanitizeState(raw, { defaultStartDate: '2026-12-24' });
+  assert.equal(clean.habits[0].startDate, '2026-12-24'); // missing startDate gets the historical fallback, not today
+  assert.equal(clean.habits[0].days, '1010100');
+  assert.equal(clean.habits[1].startDate, '2026-12-28');
+  assert.equal(clean.habits[1].archivedOn, '2026-12-29');
+  assert.equal(clean.habits[1].days, '1111111');
+  assert.equal(clean.habits.length, 2);
+  assert.deepEqual(clean.pauses, [{ date: '2026-12-28', habitId: '*' }, { date: '2026-12-28', habitId: 'water' }]);
+  assert.deepEqual(clean.notes, { '2026-12-28': 'note one' });
+  const older = H.sanitizeState({ log: { '2026-12-20': { reading: 1 }, '2026-12-22': { reading: 1 } }, todos: [] });
+  assert.equal(older.habits[0].startDate, '2026-12-20'); // falls back to earliest log when no defaultStartDate is supplied
 });
 
 test('sanitizeState survives malformed storage, migrates v1 data, and enforces caps', () => {

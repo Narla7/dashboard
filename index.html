@@ -75,6 +75,7 @@
           </span>
           <span class="account-actions">
             <button id="open-users" class="text-btn" type="button" hidden>users</button>
+            <button id="account-btn" class="text-btn" type="button">account</button>
             <button id="logout-btn" class="text-btn" type="button">log out</button>
           </span>
         </div>
@@ -115,9 +116,14 @@
             <p class="card-kicker"><span>01</span> / today</p>
             <h2 id="today-title">Daily habits</h2>
           </div>
-          <span class="tag" id="today-tag" role="status">0 / 5 done</span>
+          <div class="card-head-meta today-head-actions">
+            <span class="tag" id="today-tag" role="status">0 / 5 done</span>
+            <button id="open-day" class="text-btn" type="button" hidden>day</button>
+            <button id="manage-habits" class="text-btn" type="button" hidden>manage</button>
+          </div>
         </header>
         <ul class="habit-list" id="habit-list"><li class="empty">// loading data from server…</li></ul>
+        <div class="today-note" id="today-note" hidden></div>
         <div class="card-foot">
           <span><b>tick</b> completes / resets · <b>− +</b> logs progress · <b>×</b> removes</span>
           <span id="streak-rule-foot">all 5 = streak day</span>
@@ -191,9 +197,9 @@
       <section id="habit-modal" class="dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="habit-dialog-title" hidden>
         <form id="habit-form" class="habit-form" novalidate>
           <header class="dialog-head">
-            <p class="card-kicker"><span>new</span> / habit</p>
+            <p class="card-kicker"><span id="habit-modal-kicker">new</span> / habit</p>
             <h2 id="habit-dialog-title">Add a habit</h2>
-            <p class="dialog-sub">One daily target. It joins today, streaks, insights and the calendar right away.</p>
+            <p class="dialog-sub" id="habit-modal-sub">One daily target. It joins today, streaks, insights and the calendar right away.</p>
           </header>
 
           <div class="form-grid">
@@ -213,11 +219,35 @@
               <span class="field-label">Unit <em>optional</em></span>
               <input id="habit-unit" name="unit" type="text" maxlength="12" placeholder="pages, min…" autocomplete="off">
             </label>
+            <label class="field field--full">
+              <span class="field-label">Started <em>required from this day</em></span>
+              <input id="habit-start" name="startDate" type="date">
+            </label>
           </div>
 
           <fieldset class="color-field">
             <legend class="field-label">Colour</legend>
             <div class="color-row" id="habit-colors">
+              <label class="color-option" title="Theme palette 1">
+                <input class="sr-only" type="radio" name="habit-color" value="h1" aria-label="Theme palette 1">
+                <span class="swatch" style="--swatch:var(--habit-1)"></span>
+              </label>
+              <label class="color-option" title="Theme palette 2">
+                <input class="sr-only" type="radio" name="habit-color" value="h2" aria-label="Theme palette 2">
+                <span class="swatch" style="--swatch:var(--habit-2)"></span>
+              </label>
+              <label class="color-option" title="Theme palette 3">
+                <input class="sr-only" type="radio" name="habit-color" value="h3" aria-label="Theme palette 3">
+                <span class="swatch" style="--swatch:var(--habit-3)"></span>
+              </label>
+              <label class="color-option" title="Theme palette 4">
+                <input class="sr-only" type="radio" name="habit-color" value="h4" aria-label="Theme palette 4">
+                <span class="swatch" style="--swatch:var(--habit-4)"></span>
+              </label>
+              <label class="color-option" title="Theme palette 5">
+                <input class="sr-only" type="radio" name="habit-color" value="h5" aria-label="Theme palette 5">
+                <span class="swatch" style="--swatch:var(--habit-5)"></span>
+              </label>
               <label class="color-option" title="Lime">
                 <input class="sr-only" type="radio" name="habit-color" value="#a9b665" aria-label="Lime">
                 <span class="swatch" style="--swatch:#a9b665"></span>
@@ -265,13 +295,190 @@
             </div>
           </fieldset>
 
+          <fieldset class="days-field">
+            <legend class="field-label">Days <em>required each week</em></legend>
+            <div class="day-toggles" id="habit-days">
+              <label class="day-toggle" title="Monday"><input class="sr-only" type="checkbox" name="habit-days" value="0" checked><span>Mo</span></label>
+              <label class="day-toggle" title="Tuesday"><input class="sr-only" type="checkbox" name="habit-days" value="1" checked><span>Tu</span></label>
+              <label class="day-toggle" title="Wednesday"><input class="sr-only" type="checkbox" name="habit-days" value="2" checked><span>We</span></label>
+              <label class="day-toggle" title="Thursday"><input class="sr-only" type="checkbox" name="habit-days" value="3" checked><span>Th</span></label>
+              <label class="day-toggle" title="Friday"><input class="sr-only" type="checkbox" name="habit-days" value="4" checked><span>Fr</span></label>
+              <label class="day-toggle" title="Saturday"><input class="sr-only" type="checkbox" name="habit-days" value="5" checked><span>Sa</span></label>
+              <label class="day-toggle" title="Sunday"><input class="sr-only" type="checkbox" name="habit-days" value="6" checked><span>Su</span></label>
+            </div>
+          </fieldset>
+
           <p id="habit-form-error" class="form-error" role="alert" hidden></p>
 
           <footer class="dialog-foot">
             <button type="button" class="btn" id="habit-cancel">Cancel</button>
-            <button type="submit" class="btn btn-primary"><span>Add habit</span><span aria-hidden="true">+</span></button>
+            <button type="submit" class="btn btn-primary"><span id="habit-submit-label">Add habit</span><span aria-hidden="true">+</span></button>
           </footer>
         </form>
+      </section>
+
+      <section id="manage-modal" class="dialog manage-dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="manage-title" hidden>
+        <header class="dialog-head">
+          <p class="card-kicker"><span>organize</span> / habits</p>
+          <h2 id="manage-title">Manage habits</h2>
+          <p class="dialog-sub" id="manage-sub">Edit, reorder, archive or restore habits. Archived habits stay in your history and insights.</p>
+        </header>
+        <div class="manage-body">
+          <div class="manage-group">
+            <p class="users-section-title">Active habits</p>
+            <ul id="manage-active" class="manage-list"></ul>
+          </div>
+          <div class="manage-group">
+            <p class="users-section-title">Archived habits</p>
+            <ul id="manage-archived" class="manage-list"></ul>
+          </div>
+          <p id="manage-error" class="form-error" role="alert" hidden></p>
+        </div>
+        <footer class="dialog-foot">
+          <button type="button" class="btn btn-primary" id="manage-add"><span>Add habit</span><span aria-hidden="true">+</span></button>
+          <button type="button" class="btn" id="manage-close">Close</button>
+        </footer>
+      </section>
+
+      <section id="day-modal" class="dialog day-dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="day-title" hidden>
+        <header class="dialog-head">
+          <p class="card-kicker"><span id="day-kicker">day</span> / edit</p>
+          <h2 id="day-title">Day</h2>
+          <p class="dialog-sub" id="day-sub"></p>
+        </header>
+        <div class="day-body">
+          <div class="day-group">
+            <p class="users-section-title">Habits on this day</p>
+            <div id="day-habits" class="day-habits"></div>
+          </div>
+          <form id="rest-form" class="day-group day-rest" novalidate>
+            <p class="users-section-title">Rest days <em>paused days stay neutral</em></p>
+            <div class="rest-grid">
+              <label class="field">
+                <span class="field-label">From</span>
+                <input id="rest-from" type="date" required>
+              </label>
+              <label class="field">
+                <span class="field-label">To</span>
+                <input id="rest-to" type="date" required>
+              </label>
+              <label class="field rest-scope">
+                <span class="field-label">Applies to</span>
+                <select id="rest-scope" class="select"></select>
+              </label>
+            </div>
+            <p id="rest-hint" class="day-hint"></p>
+            <p id="rest-error" class="form-error" role="alert" hidden></p>
+            <div class="day-actions">
+              <button type="submit" class="btn btn-sm" id="rest-apply">mark rest days</button>
+              <button type="button" class="btn btn-sm" id="rest-clear">clear rest days</button>
+            </div>
+          </form>
+          <div class="day-group">
+            <label class="field" for="day-note">
+              <span class="field-label">Daily note / reflection <em>optional</em></span>
+              <textarea id="day-note" rows="3" maxlength="1000" placeholder="How did the day go?"></textarea>
+            </label>
+          </div>
+          <p id="day-error" class="form-error" role="alert" hidden></p>
+        </div>
+        <footer class="dialog-foot">
+          <button type="button" class="btn" id="day-close">Close</button>
+        </footer>
+      </section>
+
+      <section id="account-modal" class="dialog account-dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
+        <header class="dialog-head">
+          <p class="card-kicker"><span>account</span> / settings</p>
+          <h2 id="account-title">Account</h2>
+          <p class="dialog-sub" id="account-sub">Signed in.</p>
+        </header>
+        <div class="account-body">
+          <section class="account-section">
+            <p class="users-section-title">Change password</p>
+            <form id="password-form" class="account-form" novalidate>
+              <div class="form-grid account-grid">
+                <label class="field">
+                  <span class="field-label">Current password</span>
+                  <input id="pw-current" type="password" maxlength="200" autocomplete="current-password" required>
+                </label>
+                <label class="field">
+                  <span class="field-label">New password <em>min 8 chars</em></span>
+                  <input id="pw-new" type="password" maxlength="200" autocomplete="new-password" required>
+                </label>
+                <label class="field">
+                  <span class="field-label">Confirm new password</span>
+                  <input id="pw-confirm" type="password" maxlength="200" autocomplete="new-password" required>
+                </label>
+              </div>
+              <p id="password-message" class="form-note" role="status" hidden></p>
+              <div class="account-actions">
+                <button type="submit" class="btn btn-sm" id="pw-submit">change password</button>
+              </div>
+            </form>
+            <div class="account-subsection">
+              <button type="button" class="btn btn-sm" id="logout-all">log out other devices</button>
+              <span class="account-hint">Keeps this browser signed in; every other device must sign in again.</span>
+            </div>
+          </section>
+
+          <section class="account-section">
+            <p class="users-section-title">Reminders <em>ntfy or webhook, checked server-side</em></p>
+            <form id="reminder-form" class="account-form" novalidate>
+              <div class="form-grid account-grid reminder-grid">
+                <label class="field">
+                  <span class="field-label">Timezone</span>
+                  <input id="rem-timezone" type="text" maxlength="64" placeholder="UTC" autocomplete="off" spellcheck="false" required>
+                </label>
+                <label class="field">
+                  <span class="field-label">Reminder time</span>
+                  <input id="rem-time" type="time" required>
+                </label>
+                <label class="field">
+                  <span class="field-label">Delivery</span>
+                  <select id="rem-type" class="select">
+                    <option value="ntfy">ntfy</option>
+                    <option value="webhook">webhook</option>
+                  </select>
+                </label>
+                <label class="field field--full">
+                  <span class="field-label">Endpoint URL</span>
+                  <input id="rem-url" type="url" maxlength="500" placeholder="https://ntfy.sh/your-topic" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="check-field field--full">
+                  <input id="rem-enabled" type="checkbox">
+                  <span>Send a daily reminder if habits are still due</span>
+                </label>
+              </div>
+              <p id="reminder-message" class="form-note" role="status" hidden></p>
+              <div class="account-actions">
+                <button type="submit" class="btn btn-sm" id="rem-submit">save reminders</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="account-section">
+            <p class="users-section-title">Backup</p>
+            <div class="backup-row">
+              <button type="button" class="btn btn-sm" id="export-btn">export json</button>
+              <label class="btn btn-sm file-btn">import json<input id="import-file" type="file" accept="application/json,.json" hidden></label>
+            </div>
+            <p id="backup-message" class="form-note" role="status" hidden></p>
+            <p class="account-hint">Import replaces your habits, history, notes and settings after saving a safety snapshot. Exports never include your password.</p>
+          </section>
+
+          <section class="account-section">
+            <div class="section-head-row">
+              <p class="users-section-title">Snapshots <em>last 20 server-side copies</em></p>
+              <button type="button" class="btn btn-sm" id="snapshot-now">snapshot now</button>
+            </div>
+            <p id="snapshots-message" class="form-note" role="status" hidden></p>
+            <ul id="snapshots-list" class="snapshots-list"></ul>
+          </section>
+        </div>
+        <footer class="dialog-foot">
+          <button type="button" class="btn" id="account-close">Close</button>
+        </footer>
       </section>
 
       <section id="confirm-modal" class="dialog confirm-dialog modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" hidden>
@@ -283,6 +490,18 @@
         <footer class="dialog-foot confirm-foot">
           <button type="button" class="btn" id="confirm-cancel">cancel</button>
           <button type="button" class="btn btn-danger" id="confirm-ok">confirm</button>
+        </footer>
+      </section>
+
+      <section id="conflict-modal" class="dialog confirm-dialog modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="conflict-title" aria-describedby="conflict-message" hidden>
+        <div class="confirm-body">
+          <p class="card-kicker"><span>conflict</span> / sync</p>
+          <h2 id="conflict-title">Changed on another device</h2>
+          <p id="conflict-message" class="dialog-sub"></p>
+        </div>
+        <footer class="dialog-foot confirm-foot">
+          <button type="button" class="btn btn-danger" id="conflict-mine">overwrite with mine</button>
+          <button type="button" class="btn btn-primary" id="conflict-server">keep server version</button>
         </footer>
       </section>
 
@@ -327,6 +546,7 @@
             <p class="users-section-title">Existing users</p>
             <ul id="users-list" class="users-list" aria-live="polite"></ul>
             <p id="users-error" class="form-error" role="alert" hidden></p>
+            <p id="users-status" class="form-note" role="status" hidden></p>
           </div>
         </div>
 

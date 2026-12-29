@@ -3,11 +3,22 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const H = require('../habits.js');
 const csv = require('../csv.js');
 const { createServer, openStore, hashPassword, verifyPassword } = require('../server.js');
 
 const ADMIN = { username: 'narla', displayName: 'Narla', password: 'correct horse battery' };
+const DEFAULT_SETTINGS = { theme: 'reckoner', mode: 'dark', timezone: 'UTC', reminderEnabled: false, reminderTime: '09:00', reminderUrl: '', reminderType: 'ntfy' };
+function settingsWith(overrides) { return Object.assign({}, DEFAULT_SETTINGS, overrides || {}); }
+function settingsRows(theme, mode, extra) {
+  const s = settingsWith(Object.assign({ theme, mode }, extra || {}));
+  return [
+    { key: 'theme', value: s.theme }, { key: 'mode', value: s.mode }, { key: 'timezone', value: s.timezone },
+    { key: 'reminder_enabled', value: String(s.reminderEnabled) }, { key: 'reminder_time', value: s.reminderTime },
+    { key: 'reminder_url', value: s.reminderUrl }, { key: 'reminder_type', value: s.reminderType }
+  ];
+}
 
 function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'reckoner-habits-test-'));
@@ -130,9 +141,10 @@ test('fresh server needs setup; setup creates admin + per-user CSV folder; sessi
       assert.equal(fs.statSync(path.join(dir2, '.session_secret')).mode & 0o777, 0o600);
 
       const dir = userDir(dir2, id);
-      assert.deepEqual(fs.readdirSync(dir).sort(), ['habits.csv', 'log.csv', 'settings.csv', 'streaks.csv', 'todos.csv', '.import_pending'].sort());
+      assert.deepEqual(fs.readdirSync(dir).sort(), ['habits.csv', 'log.csv', 'notes.csv', 'pauses.csv', 'settings.csv', 'streaks.csv', 'todos.csv', '.import_pending'].sort());
       assert.equal(readCsv(dir, 'habits.csv').length, 5);
-      assert.deepEqual(readCsv(dir, 'settings.csv'), [{ key: 'theme', value: 'reckoner' }, { key: 'mode', value: 'dark' }]);
+      assert.equal(readCsv(dir, 'habits.csv')[0].start_date, H.dateKey(H.today(new Date(res.data.user.createdAt))));
+      assert.deepEqual(readCsv(dir, 'settings.csv'), settingsRows('reckoner', 'dark'));
       assert.equal(readCsv(dir, 'streaks.csv').length, 6);
 
       const state = await admin.get('/api/state');
@@ -154,7 +166,7 @@ test('fresh server needs setup; setup creates admin + per-user CSV folder; sessi
       const again = await admin.get('/api/state'); // same cookie, same persisted secret
       assert.equal(again.status, 200);
       assert.equal(again.data.revision, rev);
-      assert.deepEqual(again.data.settings, { theme: 'nord', mode: 'light' });
+      assert.deepEqual(again.data.settings, settingsWith({ theme: 'nord', mode: 'light' }));
       assert.equal(again.data.fresh, false);
       assert.equal(again.data.legacyImport, false);
       const boot = await admin.get('/api/bootstrap.js');
@@ -260,7 +272,7 @@ test('admin can list, create and remove users; each user has isolated CSV data; 
       assert.equal((await bobClient.post('/api/auth/login', { username: 'bob', password: 'bobpassword1' })).status, 200);
       const stateB = (await bobClient.get('/api/state')).data;
       assert.deepEqual(stateB.state.habits.map((h) => h.id), ['reading', 'journalling', 'skipping', 'assignments', 'studying']);
-      assert.deepEqual(stateB.settings, { theme: 'reckoner', mode: 'dark' });
+      assert.deepEqual(stateB.settings, DEFAULT_SETTINGS);
       assert.equal(stateB.legacyImport, false);
       const customB = structuredClone(stateB.state);
       customB.habits.push({ id: 'bobhabit', name: 'Bob habit', note: '2 / day', target: 2, step: 1, unit: '', color: '#7aa2f7' });
@@ -274,7 +286,7 @@ test('admin can list, create and remove users; each user has isolated CSV data; 
       const adminAgain = (await admin.get('/api/state')).data;
       assert.equal(adminAgain.state.habits.some((h) => h.id === 'bobhabit'), false);
       assert.equal(adminAgain.state.habits.some((h) => h.id === 'adminonly'), true);
-      assert.deepEqual(adminAgain.settings, { theme: 'gruvbox', mode: 'dark' });
+      assert.deepEqual(adminAgain.settings, settingsWith({ theme: 'gruvbox', mode: 'dark' }));
 
       // non-admin permissions
       assert.equal((await bobClient.get('/api/users')).status, 403);
@@ -318,10 +330,10 @@ test('state saves: stale revision gets 409, bad payloads rejected or sanitised, 
       assert.equal((await admin.request('POST', '/api/state', {})).status, 405);
       assert.equal((await admin.put('/api/state', '{oops', { raw: true })).status, 400);
       assert.equal((await admin.put('/api/state', { baseRevision: revision })).status, 400);
-      assert.equal((await admin.put('/api/state', 'x'.repeat(1100000), { raw: true })).status, 413);
+      assert.equal((await admin.put('/api/state', 'x'.repeat(8100000), { raw: true })).status, 413);
 
-      let state = H.sanitizeState(null);
-      const added = H.addHabit(state, { id: 'water', name: 'Water, "sparkling"', target: 8, step: 2, unit: 'glasses', color: '#7AA2F7' });
+      let state = H.sanitizeState(null, { defaultStartDate: '2026-12-01' });
+      const added = H.addHabit(state, { id: 'water', name: 'Water, "sparkling"', target: 8, step: 2, unit: 'glasses', color: '#7AA2F7', startDate: '2026-12-01' });
       state = added.state;
       state.log = {
         '2026-12-28': { reading: 1, journalling: 1, skipping: 1000, assignments: 120, studying: 120, water: 8 },
@@ -330,15 +342,17 @@ test('state saves: stale revision gets 409, bad payloads rejected or sanitised, 
       state.todos = [{ id: 't1', text: 'Buy milk, "oat"', done: false, createdAt: 1767000000000 }, { id: 't2', text: 'Line\nbreak', done: true, createdAt: 1767000000001 }];
       const saved = await admin.put('/api/state', { state, settings: { theme: 'everforest', mode: 'light' }, baseRevision: revision, asOf: '2026-12-29' });
       assert.equal(saved.status, 200);
-      assert.deepEqual(saved.data.settings, { theme: 'everforest', mode: 'light' });
+      assert.deepEqual(saved.data.settings, settingsWith({ theme: 'everforest', mode: 'light' }));
       assert.equal(readCsv(dir, 'habits.csv').length, 6);
       assert.equal(readCsv(dir, 'habits.csv')[5].name, 'Water, "sparkling"');
+      assert.equal(readCsv(dir, 'habits.csv')[5].days, '1111111');
+      assert.equal(readCsv(dir, 'habits.csv')[5].archived_on, '');
       assert.deepEqual(readCsv(dir, 'todos.csv'), [
         { id: 't1', text: 'Buy milk, "oat"', done: 'false', created_at: '1767000000000' },
         { id: 't2', text: 'Line\nbreak', done: 'true', created_at: '1767000000001' }
       ]);
       assert.equal(readCsv(dir, 'log.csv').length, 8);
-      assert.deepEqual(readCsv(dir, 'settings.csv'), [{ key: 'theme', value: 'everforest' }, { key: 'mode', value: 'light' }]);
+      assert.deepEqual(readCsv(dir, 'settings.csv'), settingsRows('everforest', 'light'));
       const streaks = readCsv(dir, 'streaks.csv');
       assert.equal(streaks.length, 7);
       assert.equal(streaks[0].current_streak, '1');
@@ -356,7 +370,7 @@ test('state saves: stale revision gets 409, bad payloads rejected or sanitised, 
       };
       const cleaned = await admin.put('/api/state', messy);
       assert.equal(cleaned.status, 200);
-      const expected = H.sanitizeState(messy.state);
+      const expected = H.sanitizeState(messy.state, { defaultStartDate: H.dateKey(H.today(new Date(user.createdAt))) });
       assert.deepEqual(cleaned.data.state, expected);
       assert.equal(cleaned.data.state.habits[0].target, 100000);
       assert.equal(cleaned.data.settings.theme, 'everforest'); // invalid theme falls back to current
@@ -399,7 +413,7 @@ test('a user can remove every habit; the empty list and to-dos persist across re
       assert.deepEqual(again.data.state.habits, []);
       assert.deepEqual(again.data.state.log, {});
       assert.equal(again.data.state.todos[0].text, 'keep this todo');
-      assert.deepEqual(again.data.settings, { theme: 'mono', mode: 'light' });
+      assert.deepEqual(again.data.settings, settingsWith({ theme: 'mono', mode: 'light' }));
 
       // adding a habit from the empty state starts a clean list
       const addedState = Object.assign({}, again.data.state, {
@@ -483,8 +497,9 @@ test('first setup adopts real legacy root CSV data, and pristine default root fi
       assert.equal(state.state.habits.length, 1);
       assert.equal(state.state.habits[0].name, 'Drink water');
       assert.equal(state.state.log['2026-12-29'].water, 8);
-      assert.deepEqual(state.settings, { theme: 'nord', mode: 'light' });
+      assert.deepEqual(state.settings, settingsWith({ theme: 'nord', mode: 'light' }));
       assert.equal(state.legacyImport, false); // real data existed, so don't import browser leftovers
+      assert.equal(state.state.habits[0].startDate, H.dateKey(H.today(new Date(user.createdAt))));
       assert.equal(fs.existsSync(path.join(legacyDir, 'habits.csv')), false); // moved out of the root
       assert.equal(readCsv(userDir(legacyDir, user.id), 'habits.csv').length, 1);
     } finally { await stop(server); }
@@ -505,4 +520,305 @@ test('first setup adopts real legacy root CSV data, and pristine default root fi
       assert.equal(fs.existsSync(path.join(pristineDir, 'habits.csv')), false);
     } finally { await stop(server); }
   } finally { fs.rmSync(pristineDir, { recursive: true, force: true }); }
+});
+
+test('lifecycle fields, pauses, notes and reminder settings persist in CSV files across restart', async () => {
+  const dataDir = tempDir();
+  try {
+    let { server, base } = await start(dataDir, { reminderIntervalMs: 0 });
+    try {
+      const admin = new Client(base);
+      const user = await setupAdmin(admin);
+      const dir = userDir(dataDir, user.id);
+      const initial = (await admin.get('/api/state')).data;
+      let state = initial.state;
+      state.habits.forEach((h) => { h.startDate = '2026-12-01'; });
+      const added = H.addHabit(state, { id: 'gym', name: 'Gym', target: 1, unit: '', color: 'h2', startDate: '2026-12-01', days: '1010100' });
+      assert.equal(added.error, null);
+      state = added.state;
+      state = H.archiveHabit(state, 'reading', '2026-12-20');
+      state = H.setPauses(state, '2026-12-25', '2026-12-26', '*', true);
+      state = H.withNote(state, '2026-12-25', 'Christmas rest day, felt good.');
+      const settings = settingsWith({
+        theme: 'gruvbox', mode: 'dark', timezone: 'Europe/London', reminderEnabled: true,
+        reminderTime: '07:30', reminderUrl: 'https://ntfy.sh/my-topic', reminderType: 'ntfy'
+      });
+      const saved = await admin.put('/api/state', { state, settings, baseRevision: initial.revision, asOf: '2026-12-29' });
+      assert.equal(saved.status, 200);
+
+      const habitRows = readCsv(dir, 'habits.csv');
+      assert.deepEqual(Object.keys(habitRows[0]), ['id', 'name', 'note', 'target', 'step', 'unit', 'color', 'start_date', 'archived_on', 'days']);
+      assert.equal(habitRows.find((h) => h.id === 'gym').days, '1010100');
+      assert.equal(habitRows.find((h) => h.id === 'gym').start_date, '2026-12-01');
+      assert.equal(habitRows.find((h) => h.id === 'reading').archived_on, '2026-12-20');
+      assert.deepEqual(readCsv(dir, 'pauses.csv'), [
+        { date: '2026-12-25', habit_id: '*' }, { date: '2026-12-26', habit_id: '*' }
+      ]);
+      assert.deepEqual(readCsv(dir, 'notes.csv'), [{ date: '2026-12-25', note: 'Christmas rest day, felt good.' }]);
+      assert.deepEqual(readCsv(dir, 'settings.csv'), settingsRows('gruvbox', 'dark', settings));
+      // invalid settings fall back to what is already stored instead of corrupting settings.csv
+      const invalid = await admin.put('/api/state', {
+        state: saved.data.state,
+        settings: { theme: 'nord', timezone: 'Not/AZone', reminderTime: '99:99', reminderUrl: 'ftp://nope', reminderType: 'sms' },
+        baseRevision: saved.data.revision, asOf: '2026-12-29'
+      });
+      assert.equal(invalid.status, 200);
+      assert.equal(invalid.data.settings.theme, 'nord');
+      assert.equal(invalid.data.settings.timezone, 'Europe/London');
+      assert.equal(invalid.data.settings.reminderTime, '07:30');
+      assert.equal(invalid.data.settings.reminderUrl, 'https://ntfy.sh/my-topic');
+      assert.equal(invalid.data.settings.reminderType, 'ntfy');
+      // blank reminder URL is allowed to turn reminders off
+      const clearedUrl = await admin.put('/api/state', {
+        state: invalid.data.state,
+        settings: Object.assign({}, invalid.data.settings, { reminderUrl: '' }),
+        baseRevision: invalid.data.revision, asOf: '2026-12-29'
+      });
+      assert.equal(clearedUrl.status, 200);
+      assert.equal(clearedUrl.data.settings.reminderUrl, '');
+
+      await stop(server);
+      ({ server, base } = await start(dataDir, { reminderIntervalMs: 0 }));
+      admin.base = base;
+      const again = (await admin.get('/api/state')).data;
+      assert.equal(again.state.habits.find((h) => h.id === 'gym').days, '1010100');
+      assert.equal(again.state.habits.find((h) => h.id === 'reading').archivedOn, '2026-12-20');
+      assert.deepEqual(again.state.pauses, [{ date: '2026-12-25', habitId: '*' }, { date: '2026-12-26', habitId: '*' }]);
+      assert.deepEqual(again.state.notes, { '2026-12-25': 'Christmas rest day, felt good.' });
+      assert.equal(again.settings.theme, 'nord');
+      assert.equal(again.settings.timezone, 'Europe/London');
+      assert.equal(again.settings.reminderEnabled, true);
+      assert.equal(again.settings.reminderUrl, '');
+    } finally { await stop(server); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('password change, logout-all and admin reset invalidate old sessions', async () => {
+  const dataDir = tempDir();
+  try {
+    const { server, base } = await start(dataDir, { reminderIntervalMs: 0 });
+    try {
+      const admin = new Client(base);
+      const adminUser = await setupAdmin(admin);
+      const otherDevice = new Client(base);
+      assert.equal((await otherDevice.post('/api/auth/login', { username: 'narla', password: ADMIN.password })).status, 200);
+
+      assert.equal((await new Client(base).post('/api/auth/password', { currentPassword: 'x', newPassword: 'abcdefgh' })).status, 401);
+      assert.equal((await admin.post('/api/auth/password', { currentPassword: 'wrong', newPassword: 'newpassword1' })).status, 401);
+      assert.equal((await admin.post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: 'short' })).status, 400);
+      const changed = await admin.post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: 'newpassword1' });
+      assert.equal(changed.status, 200);
+      assert.equal(changed.setCookies.length, 1);
+      assert.equal((await admin.get('/api/state')).status, 200); // this device got a fresh cookie
+      assert.equal((await otherDevice.get('/api/state')).status, 401);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'narla', password: ADMIN.password })).status, 401);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'narla', password: 'newpassword1' })).status, 200);
+      assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'users.csv'), 'utf8'), /newpassword1/);
+
+      const device2 = new Client(base);
+      assert.equal((await device2.post('/api/auth/login', { username: 'narla', password: 'newpassword1' })).status, 200);
+      const loggedOutAll = await admin.post('/api/auth/logout-all');
+      assert.equal(loggedOutAll.status, 200);
+      assert.equal(loggedOutAll.setCookies.length, 1);
+      assert.equal((await admin.get('/api/state')).status, 200);
+      assert.equal((await device2.get('/api/state')).status, 401);
+
+      const created = await admin.post('/api/users', { username: 'bob', password: 'bobpassword1', role: 'user' });
+      assert.equal(created.status, 201);
+      const bobUser = created.data.user;
+      const bob = new Client(base);
+      assert.equal((await bob.post('/api/auth/login', { username: 'bob', password: 'bobpassword1' })).status, 200);
+      assert.equal((await bob.post('/api/users/' + adminUser.id + '/password', { newPassword: 'whatever123' })).status, 403);
+      assert.equal((await admin.post('/api/users/' + bobUser.id + '/password', { newPassword: 'short' })).status, 400);
+      assert.equal((await admin.post('/api/users/' + adminUser.id + '/password', { newPassword: 'whatever123' })).status, 400);
+      assert.equal((await admin.post('/api/users/missing/password', { newPassword: 'whatever123' })).status, 404);
+      const reset = await admin.post('/api/users/' + bobUser.id + '/password', { newPassword: 'newbobpass1' });
+      assert.equal(reset.status, 200);
+      assert.equal((await bob.get('/api/state')).status, 401);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'bob', password: 'bobpassword1' })).status, 401);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'bob', password: 'newbobpass1' })).status, 200);
+    } finally { await stop(server); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('reset, export/import and snapshots protect destructive actions, including user deletion', async () => {
+  const dataDir = tempDir();
+  try {
+    const { server, base } = await start(dataDir, { reminderIntervalMs: 0 });
+    try {
+      const admin = new Client(base);
+      const user = await setupAdmin(admin);
+      const dir = userDir(dataDir, user.id);
+      const initial = (await admin.get('/api/state')).data;
+      const habitState = H.addHabit(initial.state, { id: 'gym', name: 'Gym', target: 2, unit: 'sets', color: '#a9b665' }).state;
+      habitState.log = { '2026-12-29': { gym: 2, reading: 1 } };
+      habitState.notes = { '2026-12-29': 'good day' };
+      const saved = await admin.put('/api/state', { state: habitState, settings: { theme: 'nord', mode: 'light' }, baseRevision: initial.revision, asOf: '2026-12-29' });
+      assert.equal(saved.status, 200);
+
+      // export returns a valid backup with the full state/settings
+      const exp = await admin.request('GET', '/api/export');
+      assert.equal(exp.status, 200);
+      assert.match(exp.headers.get('content-disposition'), /attachment; filename="reckoner-habits-narla-/);
+      const backup = JSON.parse(exp.text);
+      assert.equal(backup.format, 'reckoner-habits-backup');
+      assert.equal(backup.version, 1);
+      assert.equal(backup.state.habits.length, 6);
+      assert.equal(backup.state.habits.some((h) => h.id === 'gym'), true);
+      assert.equal(backup.settings.theme, 'nord');
+
+      // reset: stale revision rejected, auto snapshot created
+      assert.equal((await admin.post('/api/reset', { baseRevision: 'stale' })).status, 409);
+      const reset = await admin.post('/api/reset', { baseRevision: saved.data.revision, asOf: '2026-12-29' });
+      assert.equal(reset.status, 200);
+      assert.equal(reset.data.state.habits.length, 5);
+      assert.equal(reset.data.state.habits.some((h) => h.id === 'gym'), false);
+      assert.equal(reset.data.settings.theme, 'nord'); // reset keeps current theme/settings
+      const list1 = (await admin.get('/api/snapshots')).data.snapshots;
+      assert.equal(list1.length, 1);
+      assert.match(list1[0].reason, /reset/i);
+      const snap1 = JSON.parse(fs.readFileSync(path.join(dir, 'snapshots', list1[0].id + '.json'), 'utf8'));
+      assert.equal(snap1.state.habits.some((h) => h.id === 'gym'), true);
+      assert.equal(snap1.state.notes['2026-12-29'], 'good day');
+
+      // manual snapshot
+      const manual = await admin.post('/api/snapshots', { reason: 'before experiment' });
+      assert.equal(manual.status, 201);
+      assert.equal(manual.data.snapshot.reason, 'before experiment');
+      const list2 = (await admin.get('/api/snapshots')).data.snapshots;
+      assert.equal(list2.length, 2);
+
+      const revised = (await admin.get('/api/state')).data;
+      const modified = structuredClone(revised.state);
+      modified.todos = [{ id: 'temp', text: 'temporary', done: false, createdAt: 1 }];
+      await admin.put('/api/state', { state: modified, settings: revised.settings, baseRevision: revised.revision, asOf: '2026-12-29' });
+
+      // import: validation, stale revision, success with pre-import snapshot
+      assert.equal((await admin.post('/api/import', { backup: { format: 'nope' }, baseRevision: revised.revision })).status, 400);
+      const current = (await admin.get('/api/state')).data;
+      assert.equal((await admin.post('/api/import', { backup, baseRevision: 'stale' })).status, 409);
+      const imported = await admin.post('/api/import', { backup, baseRevision: current.revision });
+      assert.equal(imported.status, 200);
+      assert.equal(imported.data.state.habits.some((h) => h.id === 'gym'), true);
+      assert.equal(imported.data.state.notes['2026-12-29'], 'good day');
+      const afterImport = (await admin.get('/api/snapshots')).data.snapshots;
+      assert.equal(afterImport.length, 3);
+      assert.match(afterImport[0].reason, /import/i);
+
+      // restore snapshot: stale revision rejected, current state auto-snapshotted before overwrite
+      assert.equal((await admin.post('/api/snapshots/' + list2[0].id + '/restore', { baseRevision: 'stale' })).status, 409);
+      assert.equal((await admin.post('/api/snapshots/missing/restore', { baseRevision: imported.data.revision })).status, 404);
+      const restored = await admin.post('/api/snapshots/' + list1[0].id + '/restore', { baseRevision: imported.data.revision });
+      assert.equal(restored.status, 200);
+      assert.equal(restored.data.state.habits.some((h) => h.id === 'gym'), true);
+      const afterRestore = (await admin.get('/api/snapshots')).data.snapshots;
+      assert.equal(afterRestore.length, 4);
+      assert.match(afterRestore[0].reason, /restoring snapshot/i);
+
+      // deleting a user writes a deleted-user safety snapshot outside their folder before removing it
+      const created = await admin.post('/api/users', { username: 'bob', password: 'bobpassword1', role: 'user' });
+      const bob = created.data.user;
+      const bobClient = new Client(base);
+      await bobClient.post('/api/auth/login', { username: 'bob', password: 'bobpassword1' });
+      const bobState = (await bobClient.get('/api/state')).data;
+      const bobEdited = structuredClone(bobState.state);
+      bobEdited.todos = [{ id: 'b1', text: 'bob keeps this', done: false, createdAt: 3 }];
+      await bobClient.put('/api/state', { state: bobEdited, settings: bobState.settings, baseRevision: bobState.revision, asOf: '2026-12-29' });
+      assert.equal(fs.existsSync(userDir(dataDir, bob.id)), true);
+      const removed = await admin.del('/api/users/' + bob.id);
+      assert.equal(removed.status, 200);
+      assert.match(removed.data.snapshot, /^deleted-/);
+      assert.equal(fs.existsSync(userDir(dataDir, bob.id)), false);
+      const deletedFile = path.join(dataDir, 'snapshots', removed.data.snapshot + '.json');
+      const deletedSnap = JSON.parse(fs.readFileSync(deletedFile, 'utf8'));
+      assert.equal(deletedSnap.user.username, 'bob');
+      assert.equal(deletedSnap.deletedBy, 'narla');
+      assert.equal(deletedSnap.state.todos[0].text, 'bob keeps this');
+    } finally { await stop(server); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('reminder scheduler sends ntfy/webhook once per scheduled time and only for unfinished required habits', async () => {
+  const received = [];
+  const hook = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      received.push({ url: req.url, headers: req.headers, body });
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+    });
+  });
+  await new Promise((resolve) => hook.listen(0, '127.0.0.1', resolve));
+  const hookBase = 'http://127.0.0.1:' + hook.address().port;
+  const dataDir = tempDir();
+  try {
+    const { server, base } = await start(dataDir, { reminderIntervalMs: 0 });
+    try {
+      const admin = new Client(base);
+      const user = await setupAdmin(admin);
+      const initial = (await admin.get('/api/state')).data;
+      const state = structuredClone(initial.state);
+      state.habits.forEach((h) => { h.startDate = '2026-01-01'; });
+      state.log = { '2026-12-29': { reading: 1 } }; // 1 of 5 done on that date
+      const settings = settingsWith({
+        timezone: 'UTC', reminderEnabled: true, reminderTime: '09:00',
+        reminderUrl: hookBase + '/topic', reminderType: 'ntfy'
+      });
+      const saved = await admin.put('/api/state', { state, settings, baseRevision: initial.revision, asOf: '2026-12-29' });
+      assert.equal(saved.status, 200);
+
+      // wrong time -> nothing; right time -> one ntfy POST
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T08:59:00Z')), []);
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T09:00:10Z')), ['narla']);
+      assert.equal(received.length, 1);
+      assert.equal(received[0].url, '/topic');
+      assert.equal(received[0].headers.title, 'reckoner / habits');
+      assert.match(received[0].body, /1 of 5/);
+      assert.match(received[0].body, /Journalling/);
+      assert.doesNotMatch(received[0].body, /Reading/);
+      assert.equal(fs.readFileSync(path.join(userDir(dataDir, user.id), '.reminder_last'), 'utf8').trim(), '2026-12-29|09:00');
+
+      // same local date/time is deduplicated; a different minute is not the schedule
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T09:00:40Z')), []);
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T09:01:00Z')), []);
+      assert.equal(received.length, 1);
+
+      // webhook type, different time; complete the remaining habits first -> skipped
+      const settings2 = Object.assign({}, saved.data.settings, { reminderTime: '10:15', reminderUrl: hookBase + '/hook', reminderType: 'webhook' });
+      let next = await admin.put('/api/state', { state: saved.data.state, settings: settings2, baseRevision: saved.data.revision, asOf: '2026-12-29' });
+      assert.equal(next.status, 200);
+      const completeState = structuredClone(next.data.state);
+      completeState.log['2026-12-29'] = { reading: 1, journalling: 1, skipping: 1000, assignments: 120, studying: 120 };
+      next = await admin.put('/api/state', { state: completeState, settings: next.data.settings, baseRevision: next.data.revision, asOf: '2026-12-29' });
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T10:15:00Z')), []);
+      assert.equal(received.length, 1);
+
+      // incomplete again at another reminder time -> JSON webhook
+      const partialState = structuredClone(next.data.state);
+      partialState.log['2026-12-29'] = { reading: 1 };
+      const settings3 = Object.assign({}, next.data.settings, { reminderTime: '11:00' });
+      next = await admin.put('/api/state', { state: partialState, settings: settings3, baseRevision: next.data.revision, asOf: '2026-12-29' });
+      assert.equal(next.status, 200);
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T11:00:00Z')), ['narla']);
+      assert.equal(received.length, 2);
+      assert.equal(received[1].url, '/hook');
+      assert.match(received[1].headers['content-type'], /application\/json/);
+      const payload = JSON.parse(received[1].body);
+      assert.equal(payload.username, 'narla');
+      assert.equal(payload.date, '2026-12-29');
+      assert.equal(payload.total, 5);
+      assert.equal(payload.done, 1);
+      assert.deepEqual(payload.due, ['Journalling', 'Skipping', 'Assignments', 'Studying']);
+
+      // disabled or missing URL sends nothing
+      const off = await admin.put('/api/state', { state: next.data.state, settings: Object.assign({}, next.data.settings, { reminderEnabled: false, reminderTime: '12:00' }), baseRevision: next.data.revision, asOf: '2026-12-29' });
+      assert.equal(off.status, 200);
+      assert.deepEqual(await server.checkReminders(new Date('2026-12-29T12:00:00Z')), []);
+      assert.equal(received.length, 2);
+    } finally { await stop(server); }
+  } finally {
+    await new Promise((resolve) => hook.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });
