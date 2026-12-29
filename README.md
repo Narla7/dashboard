@@ -175,12 +175,15 @@ node --test tests/                  # unit + server/CSV/auth integration tests
   overlays a 7-day rolling average.
 - **Calendar day editor & backfill** — click any past or today cell to log/edit its required
   habits, mark rest days for a date range (all habits or one habit) and clear them, and write a
-  daily note/reflection. Future days are read-only. Terms: paused/off-day rows still show on
-  Today as muted rows so you can see why they aren't required.
-- **Account panel** — change password (signs out other devices), log out other devices, save
-  timezone + ntfy/webhook reminder settings, export a JSON backup, import a backup (with a
-  pre-import snapshot), create manual snapshots and restore snapshots (with a pre-restore
-  snapshot). Resetting all data also saves a snapshot first.
+  daily note/reflection. Future days are read-only. The calendar header also has a month/year
+  jump picker alongside previous/next/today controls, and cells with notes show a small corner
+  marker. Terms: paused/off-day rows still show on Today as muted rows so you can see why they
+  aren't required.
+- **Account panel** — change password (8–200 characters; signs out other devices), log out
+  other devices, save timezone + ntfy/webhook reminder settings (with timezone/browser context
+  hints), export a JSON backup or CSV zip archive (habits, log, pauses, notes, to-dos), import
+  a backup (with a pre-import snapshot), create manual snapshots and restore snapshots (with a
+  pre-restore snapshot). Resetting all data also saves a snapshot first.
 - **Admin users** — admins can reset another user's password inline in addition to creating
   and removing accounts; deleted users get a safety snapshot in `/data/snapshots/`.
 - **To-dos** — one-off tasks that never affect streaks.
@@ -192,7 +195,11 @@ node --test tests/                  # unit + server/CSV/auth integration tests
   focus trap, Esc/backdrop handling and focus return. No `window.confirm` / `alert` /
   `prompt` and no native `<dialog>`.
 - **Stale tabs** — focus/visibility refresh a clean tab from the server; local unsaved edits
-  hit `409` and are never dropped without choosing in the conflict modal.
+  hit `409` and are never dropped without choosing in the conflict modal. The footer shows
+  `saving…` / `saved HH:MM` / `save failed — retry`, with failures announced via `role="alert"`.
+- **Keyboard shortcuts** — `n` opens a new habit, `t` jumps to today in the calendar,
+  `←`/`→` change months when the calendar is focused, and `?` opens the in-page shortcut
+  reference (ignored while typing or when a modal is open).
 
 Default five:
 
@@ -229,6 +236,7 @@ deletion when you want to keep historical streaks and insights.
 | `PUT /api/state` | user | Body `{ state, settings, baseRevision, asOf }`; saves that user's CSVs or returns `409` with the latest copy. |
 | `POST /api/reset` | user | Body `{ baseRevision, asOf }`; saves a snapshot then restores the default five habits and clears history/notes/pauses/todos. |
 | `GET /api/export` | user | Download a JSON backup (`reckoner-habits-backup`) of state + settings. |
+| `GET /api/export/csv` | user | Download a `.zip` of `habits.csv`, `log.csv`, `pauses.csv`, `notes.csv` and `todos.csv`. |
 | `POST /api/import` | user | Body `{ backup, baseRevision }`; validates backup, saves a snapshot, replaces state + settings. |
 | `GET /api/snapshots` | user | List the user's server-side snapshots. |
 | `POST /api/snapshots` | user | Create a manual snapshot (`{ reason }`). |
@@ -253,5 +261,6 @@ node --test tests/
 - `tests/server.test.cjs` — setup/login/sessions, scrypt hashing, rate limiting, CSRF origin
   checks, password change/logout-all/admin reset, admin user management, per-user CSV
   isolation, lifecycle/pauses/notes CSV persistence, settings validation, reset/export/import/
-  snapshots, deleted-user snapshots, reminder scheduler (ntfy/webhook), restart persistence,
-  conflict detection, legacy data adoption, static/CSP headers and the health endpoint.
+  CSV-zip/snapshots, deleted-user snapshots, reminder scheduler (ntfy/webhook), restart
+  persistence, conflict detection, legacy data adoption, static/CSP headers and the health
+  endpoint.

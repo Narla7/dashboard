@@ -127,11 +127,18 @@
 
   /* ---------- server-side CSV persistence ---------- */
 
+  function saveTimeText(date) {
+    try { return (date || new Date()).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false }); }
+    catch (err) { return ''; }
+  }
+
   function setSaveStatus(message, isError) {
     const el = $('save-status');
     if (!el) return;
     el.textContent = message;
     if (el.parentElement) el.parentElement.classList.toggle('is-error', !!isError);
+    const alertEl = $('save-alert');
+    if (alertEl) alertEl.textContent = isError ? message : '';
   }
 
   function scheduleRetry() {
@@ -171,6 +178,7 @@
     saving = true;
     while (dirty && state && gen === sessionGen) {
       dirty = false;
+      setSaveStatus('saving…', false);
       const body = JSON.stringify({
         state: state,
         settings: settings,
@@ -187,7 +195,7 @@
       } catch (err) {
         if (gen !== sessionGen) return;
         dirty = true;
-        setSaveStatus('save failed — retrying', true);
+        setSaveStatus('save failed — retry', true);
         saving = false;
         scheduleRetry();
         return;
@@ -203,7 +211,7 @@
         saving = false;
         if (!latest || !latest.state) {
           dirty = true;
-          setSaveStatus('save conflict — retrying', true);
+          setSaveStatus('save conflict — retry', true);
           scheduleRetry();
           return;
         }
@@ -212,7 +220,7 @@
         if (choice === 'mine' && latest.revision) {
           revision = latest.revision;
           dirty = true;
-          setSaveStatus('saving your version…', true);
+          setSaveStatus('saving…', false);
           flush();
           return;
         }
@@ -225,7 +233,7 @@
 
       if (!res.ok) {
         dirty = true;
-        setSaveStatus('save failed — retrying', true);
+        setSaveStatus('save failed — retry', true);
         saving = false;
         scheduleRetry();
         return;
@@ -238,12 +246,12 @@
       } catch (err) {
         if (gen !== sessionGen) return;
         dirty = true;
-        setSaveStatus('save failed — retrying', true);
+        setSaveStatus('save failed — retry', true);
         saving = false;
         scheduleRetry();
         return;
       }
-      setSaveStatus('saved to server', false);
+      setSaveStatus('saved ' + saveTimeText(), false);
     }
     if (gen !== sessionGen) return;
     saving = false;
@@ -307,7 +315,7 @@
       if (data && typeof data.revision === 'string' && data.revision !== revision) {
         applyServerSnapshot(data);
         render();
-        setSaveStatus('refreshed from server', false);
+        setSaveStatus('refreshed ' + saveTimeText(), false);
       }
     } catch (err) { /* offline: keep the current view */ }
     finally {
@@ -1610,6 +1618,8 @@
     const monthStart = new Date(viewMonth.year, viewMonth.month, 1, 12);
     const monthLabel = monthStart.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const weekdays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+    const jump = $('cal-jump');
+    if (jump) jump.value = viewMonth.year + '-' + String(viewMonth.month + 1).padStart(2, '0');
 
     const summary = m.consideredDays === 0
       ? '<span class="cal-summary">upcoming</span>'
@@ -1672,6 +1682,29 @@
     render();
   }
 
+  function jumpToToday(focusTodayCell) {
+    if (!state) return;
+    viewMonth = { year: today.getFullYear(), month: today.getMonth() };
+    render();
+    if (focusTodayCell) {
+      const cell = document.querySelector('#calendar-body [data-cal-key="' + todayKey() + '"]') || $('cal-today');
+      if (cell) cell.focus();
+    }
+  }
+
+  function focusCalendarAfterShift(prevKey) {
+    const dayMatch = /-(\d{2})$/.exec(prevKey || '');
+    const monthKey = viewMonth.year + '-' + String(viewMonth.month + 1).padStart(2, '0');
+    if (dayMatch) {
+      const same = document.querySelector('#calendar-body [data-cal-key="' + monthKey + '-' + dayMatch[1] + '"]');
+      if (same) { same.focus({ preventScroll: true }); return; }
+    }
+    const cell = document.querySelector('#calendar-body [data-cal-key]');
+    if (cell) { cell.focus({ preventScroll: true }); return; }
+    const jump = $('cal-jump');
+    if (jump) jump.focus({ preventScroll: true });
+  }
+
   /* ---------- render + events ---------- */
 
   function render() {
@@ -1697,12 +1730,30 @@
     el.classList.toggle('is-error', !!isError);
   }
 
+  function updateReminderHint() {
+    const hint = $('reminder-hint');
+    if (!hint) return;
+    const raw = ($('rem-timezone').value || '').trim();
+    if (raw && !isValidTimezone(raw)) {
+      hint.textContent = '"' + raw + '" is not a recognized IANA timezone — try UTC or Europe/London.';
+      return;
+    }
+    const tz = raw || settings.timezone || 'UTC';
+    const time = $('rem-time').value || settings.reminderTime || '09:00';
+    let browserTz = '';
+    try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (err) { browserTz = ''; }
+    let text = 'Reminders fire server-side at ' + time + ' in ' + tz + '.';
+    if (browserTz && browserTz !== tz) text += ' Your browser uses ' + browserTz + '.';
+    hint.textContent = text;
+  }
+
   function renderAccountFields() {
     $('rem-timezone').value = settings.timezone;
     $('rem-time').value = settings.reminderTime;
     $('rem-type').value = settings.reminderType;
     $('rem-url').value = settings.reminderUrl;
     $('rem-enabled').checked = !!settings.reminderEnabled;
+    updateReminderHint();
   }
 
   function loadSnapshots(keepMessage) {
@@ -1818,10 +1869,10 @@
     showNote('reminder-message', enabled ? 'Reminders saved. The server checks every 30 seconds and sends once per scheduled day.' : 'Reminders saved (disabled).');
   }
 
-  async function onExportClick() {
+  async function downloadExport(url, fallbackName, label) {
     showNote('backup-message', '');
     try {
-      const res = await fetch('/api/export', { headers: { Accept: 'application/json' } });
+      const res = await fetch(url, { headers: { Accept: '*/*' } });
       if (res.status === 401) { endSession('Session expired — sign in again.'); return; }
       if (!res.ok) {
         const data = await res.json().catch(function () { return {}; });
@@ -1830,20 +1881,28 @@
       }
       const disposition = res.headers.get('Content-Disposition') || '';
       const match = disposition.match(/filename="([^"]+)"/);
-      const filename = match ? match[1] : 'reckoner-habits-backup.json';
+      const filename = match ? match[1] : fallbackName;
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
+      a.href = objectUrl;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      showNote('backup-message', 'Export downloaded: ' + filename);
+      window.setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+      showNote('backup-message', label + ' downloaded: ' + filename);
     } catch (err) {
       showNote('backup-message', 'Cannot reach server — try again.', true);
     }
+  }
+
+  function onExportClick() {
+    return downloadExport('/api/export', 'reckoner-habits-backup.json', 'JSON export');
+  }
+
+  function onExportCsvClick() {
+    return downloadExport('/api/export/csv', 'reckoner-habits-csv.zip', 'CSV archive');
   }
 
   async function performImport(backup) {
@@ -1851,7 +1910,7 @@
     if (result.data) {
       applyServerSnapshot(result.data);
       render();
-      setSaveStatus('backup imported', false);
+      setSaveStatus('saved ' + saveTimeText(), false);
       openAccountModal('Backup imported. A safety snapshot of the previous state was saved.', false);
       return;
     }
@@ -1929,7 +1988,7 @@
     if (result.data) {
       applyServerSnapshot(result.data);
       render();
-      setSaveStatus('snapshot restored', false);
+      setSaveStatus('saved ' + saveTimeText(), false);
       openAccountModal('Snapshot restored. A safety snapshot of the previous state was saved.', false, 'snapshots-message');
       return;
     }
@@ -1947,7 +2006,12 @@
     $('password-form').addEventListener('submit', onPasswordSubmit);
     $('logout-all').addEventListener('click', onLogoutAllClick);
     $('reminder-form').addEventListener('submit', onReminderSubmit);
+    $('rem-timezone').addEventListener('input', updateReminderHint);
+    $('rem-timezone').addEventListener('change', updateReminderHint);
+    $('rem-time').addEventListener('input', updateReminderHint);
+    $('rem-time').addEventListener('change', updateReminderHint);
     $('export-btn').addEventListener('click', onExportClick);
+    $('export-csv-btn').addEventListener('click', onExportCsvClick);
     $('import-file').addEventListener('change', onImportFileChange);
     $('snapshot-now').addEventListener('click', onSnapshotNowClick);
     $('snapshots-list').addEventListener('click', onSnapshotsListClick);
@@ -2039,7 +2103,7 @@
       applyTheme();
       render();
       $('add-habit').disabled = false;
-      setSaveStatus('saved to server', false);
+      setSaveStatus('saved ' + saveTimeText(), false);
       lastRefreshAt = Date.now();
       if (!intervalStarted) {
         intervalStarted = true;
@@ -2048,7 +2112,7 @@
     } catch (err) {
       if (gen !== sessionGen) return;
       if (err && err.status === 401) { endSession('Session expired — sign in again.'); return; }
-      setSaveStatus('cannot reach server — retrying', true);
+      setSaveStatus('cannot reach server — retry', true);
       window.setTimeout(function () { if (gen === sessionGen) loadDashboard(gen); }, 2000);
     }
   }
@@ -2357,6 +2421,57 @@
     $('users-list').addEventListener('click', onUsersListClick);
   }
 
+  /* ---------- keyboard shortcuts ---------- */
+
+  function openShortcutsModal(returnFocus) {
+    const target = returnFocus && returnFocus !== document.body ? returnFocus : $('shortcuts-btn');
+    openModal('shortcuts-modal', target, $('shortcuts-close'));
+  }
+
+  function isTypingTarget(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+  }
+
+  function onGlobalKeydown(event) {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (activeModal || !state || $('main').hidden) return;
+    if (isTypingTarget(event.target) || isTypingTarget(document.activeElement)) return;
+
+    if (event.key === '?') {
+      event.preventDefault();
+      openShortcutsModal(document.activeElement);
+      return;
+    }
+    if ((event.key === 'n' || event.key === 'N') && !event.shiftKey) {
+      event.preventDefault();
+      openHabitDialog(null, false, $('add-habit'));
+      return;
+    }
+    if ((event.key === 't' || event.key === 'T') && !event.shiftKey) {
+      event.preventDefault();
+      jumpToToday(true);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const active = document.activeElement;
+      if (!active || !active.closest || !active.closest('#calendar')) return;
+      event.preventDefault();
+      const prevKey = active.dataset && active.dataset.focus && active.dataset.focus.indexOf('cal:') === 0
+        ? active.dataset.focus.slice(4)
+        : '';
+      shiftMonth(event.key === 'ArrowLeft' ? -1 : 1);
+      focusCalendarAfterShift(prevKey);
+    }
+  }
+
+  function initShortcutsModal() {
+    $('shortcuts-btn').addEventListener('click', function () { openShortcutsModal($('shortcuts-btn')); });
+    $('shortcuts-close').addEventListener('click', closeModal);
+    document.addEventListener('keydown', onGlobalKeydown);
+  }
+
   function bindEvents() {
     $('habit-list').addEventListener('click', onHabitClick);
     $('open-day').addEventListener('click', function () { openDayModal(todayKey(), $('open-day')); });
@@ -2388,6 +2503,7 @@
     initDayModal();
     initAccountModal();
     initUsersPanel();
+    initShortcutsModal();
 
     $('auth-form').addEventListener('submit', onAuthSubmit);
     $('auth-form').addEventListener('input', function () { if (!$('auth-error').hidden) showAuthError(''); });
@@ -2395,9 +2511,11 @@
 
     $('cal-prev').addEventListener('click', function () { shiftMonth(-1); });
     $('cal-next').addEventListener('click', function () { shiftMonth(1); });
-    $('cal-today').addEventListener('click', function () {
-      if (!state) return;
-      viewMonth = { year: today.getFullYear(), month: today.getMonth() };
+    $('cal-today').addEventListener('click', function () { jumpToToday(false); });
+    $('cal-jump').addEventListener('change', function () {
+      const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(this.value);
+      if (!match) return;
+      viewMonth = { year: Number(match[1]), month: Number(match[2]) - 1 };
       render();
     });
 
@@ -2415,7 +2533,7 @@
         applyServerSnapshot(result.data);
         viewMonth = { year: today.getFullYear(), month: today.getMonth() };
         render();
-        setSaveStatus('reset complete', false);
+        setSaveStatus('saved ' + saveTimeText(), false);
       } else if (result.server) {
         viewMonth = { year: today.getFullYear(), month: today.getMonth() };
         render();

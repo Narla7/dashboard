@@ -172,6 +172,7 @@
           </div>
           <div class="cal-nav">
             <button id="cal-prev" class="icon-btn" type="button" aria-label="Previous month">&lsaquo;</button>
+            <input id="cal-jump" class="cal-jump" type="month" aria-label="Jump to month and year">
             <button id="cal-today" class="cal-today-btn" type="button">today</button>
             <button id="cal-next" class="icon-btn" type="button" aria-label="Next month">&rsaquo;</button>
           </div>
@@ -182,9 +183,10 @@
 
     <footer class="footer">
       <div class="footer-left">
-        <span class="footer-status"><span class="dot" aria-hidden="true"></span><span id="save-status">connecting…</span></span>
+        <span class="footer-status"><span class="dot" aria-hidden="true"></span><span id="save-status" role="status" aria-live="polite">connecting…</span><span id="save-alert" class="sr-only" role="alert"></span></span>
         <span>reckoner / habits</span>
         <span>csv files · server-side</span>
+        <button id="shortcuts-btn" class="text-btn footer-shortcuts" type="button">shortcuts ?</button>
       </div>
       <button id="reset-all" class="reset-btn" type="button">reset all data</button>
     </footer>
@@ -411,6 +413,7 @@
                   <input id="pw-confirm" type="password" maxlength="200" autocomplete="new-password" required>
                 </label>
               </div>
+              <p class="day-hint">Passwords must be 8–200 characters. Changing yours signs out every other device.</p>
               <p id="password-message" class="form-note" role="status" hidden></p>
               <div class="account-actions">
                 <button type="submit" class="btn btn-sm" id="pw-submit">change password</button>
@@ -450,6 +453,7 @@
                   <span>Send a daily reminder if habits are still due</span>
                 </label>
               </div>
+              <p id="reminder-hint" class="day-hint"></p>
               <p id="reminder-message" class="form-note" role="status" hidden></p>
               <div class="account-actions">
                 <button type="submit" class="btn btn-sm" id="rem-submit">save reminders</button>
@@ -461,10 +465,11 @@
             <p class="users-section-title">Backup</p>
             <div class="backup-row">
               <button type="button" class="btn btn-sm" id="export-btn">export json</button>
+              <button type="button" class="btn btn-sm" id="export-csv-btn">export csv zip</button>
               <label class="btn btn-sm file-btn">import json<input id="import-file" type="file" accept="application/json,.json" hidden></label>
             </div>
             <p id="backup-message" class="form-note" role="status" hidden></p>
-            <p class="account-hint">Import replaces your habits, history, notes and settings after saving a safety snapshot. Exports never include your password.</p>
+            <p class="account-hint">JSON exports include habits, history, pauses, notes, to-dos and settings; CSV exports bundle habits, log, pauses, notes and to-dos. Import replaces your data after saving a safety snapshot. Exports never include your password.</p>
           </section>
 
           <section class="account-section">
@@ -478,6 +483,26 @@
         </div>
         <footer class="dialog-foot">
           <button type="button" class="btn" id="account-close">Close</button>
+        </footer>
+      </section>
+
+      <section id="shortcuts-modal" class="dialog shortcuts-dialog modal-panel" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
+        <header class="dialog-head">
+          <p class="card-kicker"><span>help</span> / keys</p>
+          <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+          <p class="dialog-sub">Ignored while typing in fields or while another modal is open.</p>
+        </header>
+        <div class="shortcuts-body">
+          <dl class="shortcuts-list">
+            <div><dt><kbd>n</kbd></dt><dd>New habit</dd></div>
+            <div><dt><kbd>t</kbd></dt><dd>Jump to today in the calendar</dd></div>
+            <div><dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt><dd>Previous / next month when the calendar is focused</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>Show this shortcut reference</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Close the open modal</dd></div>
+          </dl>
+        </div>
+        <footer class="dialog-foot">
+          <button type="button" class="btn" id="shortcuts-close">Close</button>
         </footer>
       </section>
 
@@ -536,6 +561,7 @@
                 </select>
               </label>
             </div>
+            <p class="day-hint">Passwords must be 8–200 characters.</p>
             <p id="user-form-error" class="form-error" role="alert" hidden></p>
             <div class="user-form-actions">
               <button type="submit" class="btn btn-primary" id="user-create-btn"><span>Create user</span><span aria-hidden="true">+</span></button>

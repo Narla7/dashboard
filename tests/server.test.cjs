@@ -66,6 +66,12 @@ class Client {
     return { status: res.status, headers: res.headers, text, data, setCookies };
   }
   get(p) { return this.request('GET', p); }
+  async getBuffer(p) {
+    const headers = {};
+    if (this.cookie) headers.Cookie = this.cookie;
+    const res = await fetch(this.base + p, { headers });
+    return { status: res.status, headers: res.headers, buffer: Buffer.from(await res.arrayBuffer()) };
+  }
   post(p, body, extra) { return this.request('POST', p, body, extra); }
   put(p, body, extra) { return this.request('PUT', p, body, extra); }
   del(p, extra) { return this.request('DELETE', p, undefined, extra); }
@@ -85,6 +91,27 @@ function snapshotDir(dir) {
     const full = path.join(dir, name);
     if (fs.statSync(full).isFile()) files[name] = fs.readFileSync(full, 'utf8');
   });
+  return files;
+}
+
+function parseStoredZip(buf) {
+  const files = {};
+  let off = 0;
+  while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+    assert.equal(buf.readUInt16LE(off + 6) & 8, 0);
+    assert.equal(buf.readUInt16LE(off + 8), 0);
+    const crc = buf.readUInt32LE(off + 14);
+    const size = buf.readUInt32LE(off + 18);
+    const nameLen = buf.readUInt16LE(off + 26);
+    const extraLen = buf.readUInt16LE(off + 28);
+    const name = buf.slice(off + 30, off + 30 + nameLen).toString('utf8');
+    const start = off + 30 + nameLen + extraLen;
+    const data = buf.slice(start, start + size);
+    assert.equal(data.length, size);
+    files[name] = { data, crc };
+    off = start + size;
+  }
+  assert.equal(buf.readUInt32LE(buf.length - 22), 0x06054b50);
   return files;
 }
 
@@ -666,6 +693,20 @@ test('reset, export/import and snapshots protect destructive actions, including 
       assert.equal(backup.state.habits.length, 6);
       assert.equal(backup.state.habits.some((h) => h.id === 'gym'), true);
       assert.equal(backup.settings.theme, 'nord');
+
+      // CSV export bundles the user's data files as a standard stored zip
+      assert.equal((await new Client(base).get('/api/export/csv')).status, 401);
+      const csvExp = await admin.getBuffer('/api/export/csv');
+      assert.equal(csvExp.status, 200);
+      assert.match(csvExp.headers.get('content-type'), /application\/zip/);
+      assert.match(csvExp.headers.get('content-disposition'), /attachment; filename="reckoner-habits-narla-.*-csv\.zip"/);
+      const bundle = parseStoredZip(csvExp.buffer);
+      assert.deepEqual(Object.keys(bundle).sort(), ['habits.csv', 'log.csv', 'notes.csv', 'pauses.csv', 'todos.csv']);
+      assert.match(bundle['habits.csv'].data.toString('utf8'), /gym,Gym/);
+      assert.match(bundle['notes.csv'].data.toString('utf8'), /good day/);
+      assert.match(bundle['log.csv'].data.toString('utf8'), /2026-12-29,gym,2/);
+      assert.equal(csv.parseObjects(bundle['pauses.csv'].data.toString('utf8')).length, 0);
+      assert.equal(csv.parseObjects(bundle['todos.csv'].data.toString('utf8')).length, 0);
 
       // reset: stale revision rejected, auto snapshot created
       assert.equal((await admin.post('/api/reset', { baseRevision: 'stale' })).status, 409);

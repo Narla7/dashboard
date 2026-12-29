@@ -262,6 +262,82 @@ function filesFor(state, settings, asOfKey) {
   };
 }
 
+/* Minimal dependency-free ZIP writer (stored entries) for CSV exports. */
+let CRC_TABLE = null;
+function crc32(buf) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      CRC_TABLE[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function createZip(files, when) {
+  const date = when instanceof Date && !isNaN(when.getTime()) ? when : new Date();
+  const year = Math.max(1980, date.getFullYear());
+  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+  const dosDate = ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  Object.keys(files).forEach(function (name) {
+    const data = Buffer.isBuffer(files[name]) ? files[name] : Buffer.from(String(files[name]), 'utf8');
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(data);
+    const size = data.length;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(size, 18);
+    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    locals.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt16LE(dosTime, 12);
+    central.writeUInt16LE(dosDate, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(size, 20);
+    central.writeUInt32LE(size, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += local.length + nameBuf.length + size;
+  });
+  const centralBuf = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat(locals.concat([centralBuf, end]));
+}
+
 /* Stage every file as a temp file first, then rename them into place. */
 function writeFiles(dataDir, files) {
   const staged = [];
@@ -1011,6 +1087,26 @@ function createServer(options) {
         return res.end(buf);
       }
 
+      if (pathname === '/api/export/csv') {
+        if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' }, Object.assign({ Allow: 'GET' }, baseHeaders));
+        const user = requireUser(req);
+        const snap = getStore(user.id).snapshot();
+        const generated = filesFor(snap.state, snap.settings, H.dateKey(new Date()));
+        const bundle = {};
+        ['habits.csv', 'log.csv', 'pauses.csv', 'notes.csv', 'todos.csv'].forEach(function (name) {
+          bundle[name] = generated[name];
+        });
+        const buf = createZip(bundle, new Date());
+        const filename = 'reckoner-habits-' + user.username + '-' + H.dateKey(new Date()) + '-csv.zip';
+        res.writeHead(200, Object.assign({
+          'Content-Type': 'application/zip',
+          'Content-Length': buf.length,
+          'Content-Disposition': 'attachment; filename="' + filename + '"',
+          'Cache-Control': 'no-store'
+        }, baseHeaders));
+        return res.end(buf);
+      }
+
       if (pathname === '/api/import') {
         if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' }, Object.assign({ Allow: 'POST' }, baseHeaders));
         const user = requireUser(req);
@@ -1265,6 +1361,7 @@ module.exports = {
   createServer: createServer,
   openStore: openStore,
   filesFor: filesFor,
+  createZip: createZip,
   normalizeSettings: normalizeSettings,
   revisionOf: revisionOf,
   hashPassword: hashPassword,

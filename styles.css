@@ -1966,3 +1966,63 @@ body.modal-open { overflow: hidden; }
   .day-habit-controls { width: 100%; justify-content: flex-end; }
 }
 .cal-cell.is-button { width: 100%; appearance: none; -webkit-appearance: none; color: inherit; }
+
+/* ---------- quick wins: calendar jump, shortcuts, footer help ---------- */
+
+.cal-jump {
+  width: 122px;
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--bg-deep);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 9px;
+  letter-spacing: .02em;
+  cursor: pointer;
+}
+.cal-jump:hover { border-color: var(--accent-deep); background: var(--surface-2); }
+.cal-jump:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.footer-shortcuts { margin-left: 2px; }
+
+.shortcuts-dialog { width: min(460px, calc(100vw - 32px)); }
+.shortcuts-body { padding: 18px 24px 8px; }
+.shortcuts-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; }
+.shortcuts-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.shortcuts-list > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.shortcuts-list dt { display: inline-flex; align-items: center; gap: 5px; margin: 0; flex: none; }
+.shortcuts-list dd { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; text-align: right; }
+.shortcuts-list kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-deep);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 9px;
+  line-height: 1;
+}
+
+@media (max-width: 580px) {
+  .cal-nav { gap: 4px; }
+  .cal-jump { width: 104px; padding: 0 4px; font-size: 8px; }
+  .cal-today-btn { padding: 0 7px; }
+  .shortcuts-body { padding: 16px 18px 8px; }
+}
