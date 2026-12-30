@@ -32,8 +32,6 @@ const SESSION_SECRET_FILE = '.session_secret';
 const SESSION_COOKIE = 'rh_session';
 const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 8_000_000;
-const MIN_PASSWORD = 8;
-const MAX_PASSWORD = 200;
 const REMINDER_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,23}$/;
 const MAX_LOGIN_FAILURES = 8;
@@ -483,8 +481,7 @@ function validateNewUser(input, users, forcedRole) {
   const displayRaw = typeof raw.displayName === 'string' ? raw.displayName.trim().replace(/\s+/g, ' ') : '';
   if (displayRaw.length > 40) return { error: 'Display name must be 40 characters or fewer.' };
   const password = typeof raw.password === 'string' ? raw.password : '';
-  if (password.length < MIN_PASSWORD) return { error: 'Password must be at least ' + MIN_PASSWORD + ' characters.' };
-  if (password.length > MAX_PASSWORD) return { error: 'Password must be ' + MAX_PASSWORD + ' characters or fewer.' };
+  if (!password) return { error: 'Enter a password.' };
   let role;
   if (forcedRole) role = forcedRole;
   else if (raw.role === undefined || raw.role === null || raw.role === '') role = 'user';
@@ -966,8 +963,7 @@ function createServer(options) {
         try { body = await readJsonBody(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }, baseHeaders); }
         const currentPassword = body && typeof body.currentPassword === 'string' ? body.currentPassword : '';
         const newPassword = body && typeof body.newPassword === 'string' ? body.newPassword : '';
-        if (newPassword.length < MIN_PASSWORD) return sendJson(res, 400, { error: 'New password must be at least ' + MIN_PASSWORD + ' characters.' }, baseHeaders);
-        if (newPassword.length > MAX_PASSWORD) return sendJson(res, 400, { error: 'New password must be ' + MAX_PASSWORD + ' characters or fewer.' }, baseHeaders);
+        if (!newPassword) return sendJson(res, 400, { error: 'Enter a new password.' }, baseHeaders);
         const key = 'pw|' + user.id + '|' + loginKey(req, '');
         const wait = rateLimitRemaining(key);
         if (wait > 0) return sendJson(res, 429, { error: 'Too many attempts. Try again in ' + Math.ceil(wait / 60) + ' minute(s).' }, Object.assign({ 'Retry-After': String(wait) }, baseHeaders));
@@ -1228,8 +1224,7 @@ function createServer(options) {
         let body;
         try { body = await readJsonBody(req); } catch (err) { return sendJson(res, err.status || 400, { error: err.message }, baseHeaders); }
         const newPassword = body && typeof body.newPassword === 'string' ? body.newPassword : '';
-        if (newPassword.length < MIN_PASSWORD) return sendJson(res, 400, { error: 'New password must be at least ' + MIN_PASSWORD + ' characters.' }, baseHeaders);
-        if (newPassword.length > MAX_PASSWORD) return sendJson(res, 400, { error: 'New password must be ' + MAX_PASSWORD + ' characters or fewer.' }, baseHeaders);
+        if (!newPassword) return sendJson(res, 400, { error: 'Enter a new password.' }, baseHeaders);
         const oldHash = target.passwordHash;
         const oldVersion = target.sessionVersion || 0;
         target.passwordHash = hashPassword(newPassword);

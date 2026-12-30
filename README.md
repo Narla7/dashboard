@@ -61,7 +61,7 @@ user inside the image): `-v /srv/habits-data:/data`.
 ## First run, users and roles
 
 1. On a fresh `/data`, open the dashboard and **create the admin account** (username, optional
-   display name, password of 8+ characters).
+   display name, password of any length).
 2. Admins see a **users** link next to **log out** in the dashboard header area. It opens the
    in-page Users panel where admins can:
    - create accounts (username, display name, password, role `user` or `admin`);
@@ -179,7 +179,7 @@ node --test tests/                  # unit + server/CSV/auth integration tests
   jump picker alongside previous/next/today controls, and cells with notes show a small corner
   marker. Terms: paused/off-day rows still show on Today as muted rows so you can see why they
   aren't required.
-- **Account panel** — change password (8–200 characters; signs out other devices), log out
+- **Account panel** — change password (any length; signs out other devices), log out
   other devices, save timezone + ntfy/webhook reminder settings (with timezone/browser context
   hints), export a JSON backup or CSV zip archive (habits, log, pauses, notes, to-dos), import
   a backup (with a pre-import snapshot), create manual snapshots and restore snapshots (with a

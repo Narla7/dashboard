@@ -44,11 +44,11 @@
         </label>
         <label class="field">
           <span class="field-label">Password</span>
-          <input id="auth-password" type="password" maxlength="200" autocomplete="current-password" required>
+          <input id="auth-password" type="password" autocomplete="current-password" required>
         </label>
         <label class="field" id="auth-confirm-field" hidden>
           <span class="field-label">Confirm password</span>
-          <input id="auth-confirm" type="password" maxlength="200" autocomplete="new-password">
+          <input id="auth-confirm" type="password" autocomplete="new-password">
         </label>
         <p id="auth-error" class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary auth-submit" id="auth-submit" type="submit">
@@ -402,18 +402,18 @@
               <div class="form-grid account-grid">
                 <label class="field">
                   <span class="field-label">Current password</span>
-                  <input id="pw-current" type="password" maxlength="200" autocomplete="current-password" required>
+                  <input id="pw-current" type="password" autocomplete="current-password" required>
                 </label>
                 <label class="field">
-                  <span class="field-label">New password <em>min 8 chars</em></span>
-                  <input id="pw-new" type="password" maxlength="200" autocomplete="new-password" required>
+                  <span class="field-label">New password</span>
+                  <input id="pw-new" type="password" autocomplete="new-password" required>
                 </label>
                 <label class="field">
                   <span class="field-label">Confirm new password</span>
-                  <input id="pw-confirm" type="password" maxlength="200" autocomplete="new-password" required>
+                  <input id="pw-confirm" type="password" autocomplete="new-password" required>
                 </label>
               </div>
-              <p class="day-hint">Passwords must be 8–200 characters. Changing yours signs out every other device.</p>
+              <p class="day-hint">Passwords can be any length. Changing yours signs out every other device.</p>
               <p id="password-message" class="form-note" role="status" hidden></p>
               <div class="account-actions">
                 <button type="submit" class="btn btn-sm" id="pw-submit">change password</button>
@@ -550,8 +550,8 @@
                 <input id="user-display" type="text" maxlength="40" placeholder="Alex" autocomplete="off">
               </label>
               <label class="field">
-                <span class="field-label">Password <em>min 8 chars</em></span>
-                <input id="user-password" type="password" maxlength="200" autocomplete="new-password" required>
+                <span class="field-label">Password</span>
+                <input id="user-password" type="password" autocomplete="new-password" required>
               </label>
               <label class="field">
                 <span class="field-label">Role</span>
@@ -561,7 +561,7 @@
                 </select>
               </label>
             </div>
-            <p class="day-hint">Passwords must be 8–200 characters.</p>
+            <p class="day-hint">Passwords can be any length.</p>
             <p id="user-form-error" class="form-error" role="alert" hidden></p>
             <div class="user-form-actions">
               <button type="submit" class="btn btn-primary" id="user-create-btn"><span>Create user</span><span aria-hidden="true">+</span></button>

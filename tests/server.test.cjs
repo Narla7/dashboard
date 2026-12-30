@@ -138,7 +138,7 @@ test('fresh server needs setup; setup creates admin + per-user CSV folder; sessi
     let { server, base } = await start(dir2);
     try {
       const admin = new Client(base);
-      const before = await admin.post('/api/auth/setup', { username: 'Narla', password: 'short' });
+      const before = await admin.post('/api/auth/setup', { username: 'Narla', password: '' });
       assert.equal(before.status, 400);
       assert.equal(before.setCookies.length, 0);
       const res = await admin.post('/api/auth/setup', ADMIN);
@@ -268,7 +268,7 @@ test('admin can list, create and remove users; each user has isolated CSV data; 
       const adminSnapshot = snapshotDir(adminDir);
 
       // validation
-      assert.equal((await admin.post('/api/users', { username: 'bob', password: 'short' })).status, 400);
+      assert.equal((await admin.post('/api/users', { username: 'bob', password: '' })).status, 400);
       assert.equal((await admin.post('/api/users', { username: 'narla', password: 'longenough' })).status, 400);
       assert.equal((await admin.post('/api/users', { username: 'bob', password: 'longenough', role: 'owner' })).status, 400);
 
@@ -632,7 +632,7 @@ test('password change, logout-all and admin reset invalidate old sessions', asyn
 
       assert.equal((await new Client(base).post('/api/auth/password', { currentPassword: 'x', newPassword: 'abcdefgh' })).status, 401);
       assert.equal((await admin.post('/api/auth/password', { currentPassword: 'wrong', newPassword: 'newpassword1' })).status, 401);
-      assert.equal((await admin.post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: 'short' })).status, 400);
+      assert.equal((await admin.post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: '' })).status, 400);
       const changed = await admin.post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: 'newpassword1' });
       assert.equal(changed.status, 200);
       assert.equal(changed.setCookies.length, 1);
@@ -656,7 +656,7 @@ test('password change, logout-all and admin reset invalidate old sessions', asyn
       const bob = new Client(base);
       assert.equal((await bob.post('/api/auth/login', { username: 'bob', password: 'bobpassword1' })).status, 200);
       assert.equal((await bob.post('/api/users/' + adminUser.id + '/password', { newPassword: 'whatever123' })).status, 403);
-      assert.equal((await admin.post('/api/users/' + bobUser.id + '/password', { newPassword: 'short' })).status, 400);
+      assert.equal((await admin.post('/api/users/' + bobUser.id + '/password', { newPassword: '' })).status, 400);
       assert.equal((await admin.post('/api/users/' + adminUser.id + '/password', { newPassword: 'whatever123' })).status, 400);
       assert.equal((await admin.post('/api/users/missing/password', { newPassword: 'whatever123' })).status, 404);
       const reset = await admin.post('/api/users/' + bobUser.id + '/password', { newPassword: 'newbobpass1' });
@@ -664,6 +664,35 @@ test('password change, logout-all and admin reset invalidate old sessions', asyn
       assert.equal((await bob.get('/api/state')).status, 401);
       assert.equal((await new Client(base).post('/api/auth/login', { username: 'bob', password: 'bobpassword1' })).status, 401);
       assert.equal((await new Client(base).post('/api/auth/login', { username: 'bob', password: 'newbobpass1' })).status, 200);
+    } finally { await stop(server); }
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('passwords have no length restrictions', async () => {
+  const dataDir = tempDir();
+  try {
+    const { server, base } = await start(dataDir, { reminderIntervalMs: 0 });
+    try {
+      const admin = new Client(base);
+      await setupAdmin(admin);
+      const short = await admin.post('/api/users', { username: 'shortpw', password: 'x', role: 'user' });
+      assert.equal(short.status, 201);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'shortpw', password: 'x' })).status, 200);
+
+      const longPassword = 'p'.repeat(2000);
+      const long = await admin.post('/api/users', { username: 'longpw', password: longPassword, role: 'user' });
+      assert.equal(long.status, 201);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'longpw', password: longPassword })).status, 200);
+
+      const longClient = new Client(base);
+      assert.equal((await longClient.post('/api/auth/login', { username: 'longpw', password: longPassword })).status, 200);
+      const changed = await longClient.post('/api/auth/password', { currentPassword: longPassword, newPassword: 'y' });
+      assert.equal(changed.status, 200);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'longpw', password: 'y' })).status, 200);
+
+      const reset = await admin.post('/api/users/' + long.data.user.id + '/password', { newPassword: 'z'.repeat(500) });
+      assert.equal(reset.status, 200);
+      assert.equal((await new Client(base).post('/api/auth/login', { username: 'longpw', password: 'z'.repeat(500) })).status, 200);
     } finally { await stop(server); }
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });

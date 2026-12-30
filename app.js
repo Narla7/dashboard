@@ -1809,8 +1809,7 @@
     const newPassword = $('pw-new').value;
     const confirmPassword = $('pw-confirm').value;
     if (!currentPassword) { showNote('password-message', 'Enter your current password.', true); $('pw-current').focus(); return; }
-    if (newPassword.length < 8) { showNote('password-message', 'New password must be at least 8 characters.', true); $('pw-new').focus(); return; }
-    if (newPassword.length > 200) { showNote('password-message', 'New password must be 200 characters or fewer.', true); $('pw-new').focus(); return; }
+    if (!newPassword) { showNote('password-message', 'Enter a new password.', true); $('pw-new').focus(); return; }
     if (newPassword !== confirmPassword) { showNote('password-message', 'New passwords do not match.', true); $('pw-confirm').focus(); return; }
     const btn = $('pw-submit');
     btn.disabled = true;
@@ -2166,7 +2165,7 @@
     const password = $('auth-password').value;
     if (!username) { showAuthError('Enter a username.'); $('auth-username').focus(); return; }
     if (authMode === 'setup') {
-      if (password.length < 8) { showAuthError('Password must be at least 8 characters.'); $('auth-password').focus(); return; }
+      if (!password) { showAuthError('Enter a password.'); $('auth-password').focus(); return; }
       if (password !== $('auth-confirm').value) { showAuthError('Passwords do not match.'); $('auth-confirm').focus(); return; }
     } else if (!password) {
       showAuthError('Enter your password.');
@@ -2252,7 +2251,7 @@
         actions =
           '<div class="users-password-form">' +
             '<label class="sr-only" for="reset-pw-' + esc(u.id) + '">New password for ' + esc(u.displayName || u.username) + '</label>' +
-            '<input id="reset-pw-' + esc(u.id) + '" type="password" maxlength="200" autocomplete="new-password" placeholder="new password (min 8)">' +
+            '<input id="reset-pw-' + esc(u.id) + '" type="password" autocomplete="new-password" placeholder="new password">' +
             '<button class="btn btn-sm btn-primary" type="button" data-user-action="confirm-reset" data-user-id="' + esc(u.id) + '">set</button>' +
             '<button class="btn btn-sm" type="button" data-user-action="cancel-reset">cancel</button>' +
           '</div>';
@@ -2360,8 +2359,7 @@
     showUsersStatus('');
     const input = $('reset-pw-' + id);
     const newPassword = input ? input.value : '';
-    if (newPassword.length < 8) { showUsersError('New password must be at least 8 characters.'); if (input) input.focus(); return; }
-    if (newPassword.length > 200) { showUsersError('New password must be 200 characters or fewer.'); if (input) input.focus(); return; }
+    if (!newPassword) { showUsersError('Enter a new password.'); if (input) input.focus(); return; }
     try {
       const res = await fetch('/api/users/' + encodeURIComponent(id) + '/password', {
         method: 'POST',
